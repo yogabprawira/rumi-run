@@ -87,9 +87,13 @@ test "bad names are refused" {
     }
 }
 test "ElevenLabs answers are understood" {
-    assert trouble(401, "{\"detail\":{\"status\":\"quota_exceeded\"}}") == .Some(.NoCredit)
-    assert trouble(401, "{\"detail\":{\"status\":\"invalid_api_key\"}}") == .Some(.BadKey)
-    assert trouble(402, "") == .Some(.NoCredit)
-    assert trouble(500, "") == .Some(.Offline)
-    assert trouble(200, "") is .None
+    assert trouble(said("401"), "{\"detail\":{\"status\":\"quota_exceeded\"}}") == .Some(.NoCredit)
+    assert trouble(said("401"), "{\"detail\":{\"status\":\"invalid_api_key\"}}") == .Some(.BadKey)
+    assert trouble(said("402"), "") == .Some(.NoCredit)
+    assert trouble(said("500"), "") == .Some(.Offline)
+    assert trouble(said("200"), "") is .None
+}
+priv fn said(stdout: str, code: u8 = 0) -> std.sys.Output { std.sys.Output { status: .Code { code }, stdout: stdout.clone(), stderr: "" } }
+test "a clip cut off halfway is not a clip" {
+    assert trouble(said("200", 18), "") == .Some(.Offline)
 }

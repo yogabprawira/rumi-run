@@ -113,10 +113,30 @@ test "gone for a moment" {
 }
 priv fn at(x: f32) -> Body { Body { hip_x: x, ..person(CHILD) } }
 test "a passer-by does not steal a player" {
-    let two = pair([0.93, 0.40], [at(0.10), at(0.42), at(0.90)], 0.35)
+    let two = pair([0.93, 0.40], [0.93, 0.40], [at(0.10), at(0.42), at(0.90)], 0.35)
     assert two[0] == .Some(at(0.90))
     assert two[1] == .Some(at(0.42))
-    let one = pair([0.93, 0.40], [at(0.45)], 0.35)
+    let one = pair([0.93, 0.40], [0.93, 0.40], [at(0.45)], 0.35)
     assert one[0] is .None
     assert one[1] == .Some(at(0.45))
+}
+test "a sibling who crosses in front does not keep the character" {
+    let (spot, last): ([f32; 2], [f32; 2]) = ([0.667, -9.0], [0.667, -9.0])
+    // the sibling hides him, then walks out to the right; he never left his spot
+    for i in 0..40 {
+        let x = 0.667 + i.to_f32() * 0.017
+        let found: Vec<Body> = if i < 12 { [at(x)] } else { [at(x), at(0.667)] }
+        if pair(spot, last, found, 0.35)[0] is .Some(b) { last[0] = b.hip_x }
+    }
+    assert pair(spot, last, [at(0.667)], 0.35)[0] == .Some(at(0.667))
+}
+test "who leaves on one side may come back from the other" {
+    assert pair([0.667, -9.0], [0.98, -9.0], [at(0.5)], 0.35)[0] == .Some(at(0.5))
+}
+test "a nudged laptop does not end the jumping" {
+    let t = ready(CHILD)
+    // everything sits higher from now on: 0.27 torsos are 0.04 of the picture
+    let _ = live(mut t, 4.0, 2.0, { _ => person(CHILD, up: 0.27) })
+    let all = live(mut t, 6.0, 6.0, { s => person(CHILD, up: 0.27 + (if s % 2.0 < 0.4 { 0.33 * (s % 2.0 / 0.4 * std.f32.PI).sin() } else { 0.0 })) })
+    assert jumps(all) == 3
 }

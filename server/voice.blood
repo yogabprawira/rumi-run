@@ -75,7 +75,10 @@ pub fn shown(text: str) -> str {
 }
 
 /// What an answer of ElevenLabs means. Nothing: all is well.
-pub fn trouble(status: u64, body: str) -> Option<Trouble> {
+pub fn trouble(said: std.sys.Output, body: str) -> Option<Trouble> {
+    // curl says 200 even when the line breaks halfway through the clip; only its exit code tells
+    if said.status != (std.sys.Exit.Code { code: 0 }) { return .Some(.Offline) }
+    let status = std.num.parse_u64(said.stdout.trim()) ?? 0
     if status == 200 { return .None }
     if status == 402 || body.contains("quota_exceeded") { return .Some(.NoCredit) }
     if status == 401 || status == 403 { return .Some(.BadKey) }
@@ -97,10 +100,9 @@ pub layer Singer.ElevenLabs: Singer needs { std.sys.Process, std.sys.Fs, std.sys
         cmd.args = ["--silent", "--max-time", "40", "--variable", "key@$key", "--expand-header", "xi-api-key: {{key:trim}}", "--header", "Content-Type: application/json",
             "--data-raw", move body, "--output", file.clone(), "--write-out", "%{http_code}", "https://api.elevenlabs.io/v1/text-to-speech/$VOICE?output_format=mp3_44100_128"]
         let said = std.sys.Process.run_status(cmd) ?? fail Trouble.Offline
-        let status = std.num.parse_u64(said.stdout.trim()) ?? 0
         let got = std.sys.Fs.read(file) ?? fail Trouble.Offline
         std.sys.Fs.remove(file) ?? ()
-        if trouble(status, std.text.from_utf8_slice(got.view_of()) ?? "") is .Some(t) { fail t }
+        if trouble(said, std.text.from_utf8_slice(got.view_of()) ?? "") is .Some(t) { fail t }
         got
     }
 }

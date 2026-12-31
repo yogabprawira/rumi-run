@@ -88,6 +88,7 @@ fn play() needs { draw.Chip, Page } {
     let set: [f32; 38] = [0.0; 38]
     let raw: [f32; 28] = [0.0; 28]
     let place: [f32; 2] = [0.667, 0.40]
+    let spot = place
     let ready = [false, false]
     let shown: [f32; 2] = [-2.0, -2.0]
     let keyed: [i32; 2] = [0, 0]
@@ -115,6 +116,7 @@ fn play() needs { draw.Chip, Page } {
                 trackers = [rules.Tracker.new(), rules.Tracker.new()]
                 // the first player stands left on the screen: right in the camera's picture
                 place = if players == 2 { [0.93, 0.40] } else { [0.667, -9.0] }
+                spot = place
                 ready = [false, players == 1]
                 shown = [-2.0, -2.0]
                 keyed = [0, 0]
@@ -127,7 +129,7 @@ fn play() needs { draw.Chip, Page } {
         Page.bodies(mut raw)
         let found: Vec<rules.Body> = []
         for i in 0..4 { let k = i * 7; found.push(rules.Body { hip_x: raw[k], hip_y: raw[k + 1], shoulder_y: raw[k + 2], knee_l_y: raw[k + 3], knee_r_y: raw[k + 4], ankle_y: raw[k + 5], seen: raw[k + 6] }) }
-        let mine = rules.pair(place, found.view_of(), if screen == .Check { 0.6 } else { 0.35 })
+        let mine = rules.pair(spot, place, found.view_of(), if screen == .Check { 0.6 } else { 0.35 })
         let want: [rules.Intent; 2] = [rules.Intent {}, rules.Intent {}]
         let tune = rules.Tuning { jump: set[35], run: set[36], step: set[37], back: set[37] * 0.64 }
         for i in 0..players {
@@ -151,7 +153,7 @@ fn play() needs { draw.Chip, Page } {
         }
         if screen == .Check {
             // both have to be still at the same time
-            if ready[0] && ready[1] { screen = .Count; since = 0.0; Page.event(12, 0) }
+            if ready[0] && ready[1] { screen = .Count; since = 0.0; spot = place; Page.event(12, 0) }
             for i in 0..players { if shown[i] < 0.0 { ready[i] = false } }
         }
         if screen == .Count && since > 3.6 { screen = .Run; since = 0.0 }

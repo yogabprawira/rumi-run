@@ -1,0 +1,155 @@
+/// What happens on the path: obstacles, stars, bumps, pauses. Nobody can lose.
+namespace rules
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Low, Tall { lane: i32 }, Star { lane: i32 } }
+/// z: metres from the start.
+@derive(Copy, Eq, Show)
+pub struct Item { pub kind: Kind, pub z: f32, pub player: u8, pub cued: bool = false, pub done: bool = false }
+@derive(Copy, Eq, Show)
+pub enum Event {
+    CueJump { player: u8 }, CueSide { player: u8 }, Jumped { player: u8 }, Dodged { player: u8 }, Bump { player: u8 }, Star { player: u8 }, Slow { player: u8 },
+    Paused, Resumed, Halfway, Finished,
+}
+/// height in metres; wobble: seconds since the last bump
+@derive(Copy, Eq, Show)
+pub struct Runner { pub lane: i32 = 0, pub height: f32 = 0.0, pub wobble: f32 = 99.0, priv air: f32 = -1.0, priv long: f32 = 0.0, priv idle: f32 = 0.0 }
+
+pub const LONG: f32 = 120.0        // seconds of one run
+priv const PACE: f32 = 5.0          // metres a second, flat out; FASTER by the end
+priv const FASTER: f32 = 0.75
+priv const APART: f32 = 18.0
+priv const AHEAD: f32 = 60.0        // how far off things appear
+priv const CUE: f32 = 2.0           // seconds before
+priv const HOP: f32 = 0.9
+priv const HIGH: f32 = 1.1
+priv const GLIDE: f32 = 2.6
+
+pub struct World {
+    priv players: u8
+    priv dice: u64
+    priv time: f32 = 0.0
+    priv gone: f32 = 0.0
+    priv speed: f32 = 0.0
+    priv stars: u64 = 0
+    priv paused: bool = false
+    priv next: f32 = 20.0
+    priv items: Vec<Item> = []
+    priv runners: [Runner; 2] = [Runner {}, Runner {}]
+}
+/// The same seed gives the same path.
+pub fn World.new(players: u8, seed: u64) -> World { World { players, dice: seed } }
+pub fn World.time(w: World) -> f32 { w.time }
+pub fn World.gone(w: World) -> f32 { w.gone }
+pub fn World.speed(w: World) -> f32 { w.speed }
+pub fn World.stars(w: World) -> u64 { w.stars }
+pub fn World.items(w: World) -> Vec<Item> { w.items.clone() }
+pub fn World.runner(w: World, player: u64) -> Runner { w.runners[player] }
+
+// splitmix64
+@overflow(wrap)
+priv fn World.roll(mut w: World, sides: u64) -> u64 {
+    w.dice = w.dice + 0x9E3779B97F4A7C15
+    let x = w.dice
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EB
+    (x ^ (x >> 31)) % sides
+}
+
+/// Puts the next obstacle, and three stars behind it, where they can just be seen. Both players get the same kind.
+priv fn World.lay(mut w: World) {
+    while w.next < w.gone + AHEAD {
+        let z = w.next
+        let low = w.roll(10) < 6
+        let lane = w.roll(3).to_i32() - 1
+        for p in 0..w.players {
+            w.items.push(Item { kind: if low { .Low } else { .Tall { lane: w.runners[p.to_u64()].lane } }, z, player: p })
+            for i in 0..3 { w.items.push(Item { kind: .Star { lane }, z: z + 5.0 + i.to_f32() * 1.6, player: p }) }
+        }
+        w.next = z + APART
+    }
+}
+
+pub fn World.step(mut w: World, dt: f32, want: [Intent; 2]) -> Vec<Event> {
+    let out: Vec<Event> = []
+    if w.time >= LONG { return out }
+    let all_here = want[0].here && (w.players < 2 || want[1].here)
+    if !all_here {
+        if !w.paused { w.paused = true; out.push(.Paused) }
+        return out
+    }
+    if w.paused { w.paused = false; out.push(.Resumed) }
+    let dt = dt.max(0.0).min(0.1)
+    let before = w.time
+    w.time += dt
+    if before < LONG / 2.0 && w.time >= LONG / 2.0 { out.push(.Halfway) }
+    if w.time >= LONG {
+        w.items.clear()
+        for p in 0..2 { w.runners[p].height = 0.0 }
+        out.push(.Finished)
+        return out
+    }
+
+    // everybody pulls the path along together
+    let effort: f32 = 0.0
+    for p in 0..w.players {
+        let i = p.to_u64()
+        let r = w.runners[i]
+        effort += if r.air >= 0.0 { want[i].effort.max(0.9) } else { want[i].effort }
+        r.wobble += dt
+        r.idle = if want[i].effort < 0.1 && r.air < 0.0 { r.idle + dt } else { 0.0 }
+        if r.idle > 8.0 { r.idle = 0.0; out.push(.Slow { player: p }) }
+        w.runners[i] = r
+    }
+    let full = PACE + FASTER * w.time / LONG
+    w.speed += (full * effort / w.players.to_f32() - w.speed) * (1.0 - (-dt / 0.3).exp())
+    w.gone += w.speed * dt
+    w.lay()
+
+    let fast = w.speed.max(2.5)
+    for p in 0..w.players {
+        let i = p.to_u64()
+        let r = w.runners[i]
+        r.lane = want[i].lane
+        if r.air >= 0.0 { r.air += dt }
+        for it in mut w.items {
+            if it.player != p || it.done { continue }
+            let far = it.z - w.gone
+            match it.kind {
+                .Low => {
+                    if !it.cued && far < CUE * fast { it.cued = true; out.push(.CueJump { player: p }) }
+                    // he jumped on the word: he glides until it is behind him
+                    if want[i].jump && it.cued && far > 0.0 {
+                        if r.air < 0.0 { r.air = 0.0 }
+                        r.long = (r.air + far / fast + 0.35).max(HOP).min(GLIDE)
+                    }
+                    if far <= 0.0 {
+                        it.done = true
+                        if r.air >= 0.0 && r.air < r.long { w.stars += 1; out.push(.Jumped { player: p }); out.push(.Star { player: p }) } else { r.wobble = 0.0; out.push(.Bump { player: p }) }
+                    }
+                }
+                .Tall { lane } => {
+                    // it follows him until the word is spoken, so there is always something to do
+                    if !it.cued {
+                        it.kind = .Tall { lane: r.lane }
+                        if far < CUE * fast { it.cued = true; out.push(.CueSide { player: p }) }
+                    }
+                    if far <= 0.0 {
+                        it.done = true
+                        if lane != r.lane { w.stars += 1; out.push(.Dodged { player: p }); out.push(.Star { player: p }) } else { r.wobble = 0.0; out.push(.Bump { player: p }) }
+                    }
+                }
+                .Star { lane } => if far.abs() < 0.7 && lane == r.lane { it.done = true; w.stars += 1; out.push(.Star { player: p }) }
+            }
+        }
+        if want[i].jump && r.air < 0.0 { r.air = 0.0; r.long = HOP }
+        if r.air >= r.long { r.air = -1.0 }
+        let u = if r.air >= 0.0 { r.air / r.long } else { 0.0 }
+        r.height = HIGH * 4.0 * u * (1.0 - u)
+        if r.wobble == 0.0 { w.speed *= 0.5 }
+        w.runners[i] = r
+    }
+    let behind = w.gone - 8.0
+    w.items.retain({ it => it.z > behind })
+    out
+}

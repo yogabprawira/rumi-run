@@ -1,0 +1,135 @@
+namespace rules
+
+priv const RUN: Intent = Intent { effort: 1.0 }
+priv const STAND: Intent = Intent {}
+priv const GONE: Intent = Intent { here: false }
+
+/// Plays `long` seconds. `how` sees what is happening and answers what the player does.
+priv fn play(mut w: World, long: f32, how: (World, Vec<Event>) -> [Intent; 2]) -> Vec<Event> {
+    let all: Vec<Event> = []
+    let last: Vec<Event> = []
+    for _ in 0..(long * 60.0).round().to_u64() {
+        let want = how(w, last)
+        last = w.step(1.0 / 60.0, want)
+        for e in last { all.push(e) }
+    }
+    all
+}
+priv fn count(all: Vec<Event>, what: Event) -> u64 { all.filter({ e => e == what }).len() }
+/// Jumps on the word and steps aside on the word.
+priv fn good(w: World, last: Vec<Event>) -> [Intent; 2] {
+    let one = RUN
+    if last.contains(.CueJump { player: 0 }) { one.jump = true }
+    let lane = w.runner(0).lane
+    if last.contains(.CueSide { player: 0 }) { lane = if lane == 0 { 1 } else { 0 } }
+    one.lane = lane
+    [one, STAND]
+}
+
+test "no jump is a bump and play goes on" {
+    let w = World.new(1, 3)
+    let all = play(mut w, 60.0, { (_w: World, _l: Vec<Event>) -> [Intent; 2] => [RUN, STAND] })
+    assert count(all, .Bump { player: 0 }) >= 8
+    assert count(all, .Jumped { player: 0 }) == 0
+    let _ = play(mut w, 1.0, { (_w: World, _l: Vec<Event>) -> [Intent; 2] => [RUN, STAND] })
+    assert w.time() > 60.0
+}
+test "a bump takes no stars and slows only for a moment" {
+    let w = World.new(1, 3)
+    let before: u64 = 0
+    let bumped = false
+    for _ in 0..3600 {
+        before = w.stars()
+        let e = w.step(1.0 / 60.0, [RUN, STAND])
+        if e.contains(.Bump { player: 0 }) { bumped = true; break }
+    }
+    assert bumped
+    assert w.stars() >= before
+    let slow = w.speed()
+    let _ = play(mut w, 1.0, { (_w: World, _l: Vec<Event>) -> [Intent; 2] => [RUN, STAND] })
+    assert w.speed() > slow && w.speed() > 4.5
+}
+test "doing what the voice says clears everything" (seed: u64) {
+    let w = World.new(1, seed)
+    let all = play(mut w, 119.0, good)
+    assert count(all, .Bump { player: 0 }) == 0
+    assert count(all, .Jumped { player: 0 }) >= 10
+    assert count(all, .Dodged { player: 0 }) >= 5
+    assert w.stars() >= 25
+}
+test "obstacles keep their distance" (seed: u64) {
+    let w = World.new(1, seed)
+    let last: f32 = -100.0
+    let seen: u64 = 0
+    for _ in 0..7000 {
+        let _ = w.step(1.0 / 60.0, [RUN, STAND])
+        for i in w.items() {
+            if i.kind is .Star { .. } { continue }
+            if i.z > last + 0.01 {
+                assert i.z - last >= 17.99
+                last = i.z
+                seen += 1
+            }
+        }
+    }
+    assert seen > 20
+}
+test "standing still is safe" {
+    let w = World.new(1, 1)
+    let all = play(mut w, 30.0, { (_w: World, _l: Vec<Event>) -> [Intent; 2] => [STAND, STAND] })
+    assert count(all, .Bump { player: 0 }) == 0
+    let slow = count(all, .Slow { player: 0 })
+    assert slow >= 2 && slow <= 4
+}
+test "leaving pauses and coming back goes on" {
+    let w = World.new(1, 1)
+    let _ = play(mut w, 5.0, { (_w: World, _l: Vec<Event>) -> [Intent; 2] => [RUN, STAND] })
+    let (time, gone) = (w.time(), w.gone())
+    let away = play(mut w, 10.0, { (_w: World, _l: Vec<Event>) -> [Intent; 2] => [GONE, STAND] })
+    assert away == [Event.Paused]
+    assert w.time() == time && w.gone() == gone
+    let back = play(mut w, 0.1, { (_w: World, _l: Vec<Event>) -> [Intent; 2] => [RUN, STAND] })
+    assert back[0] == .Resumed
+}
+test "two minutes" {
+    let w = World.new(1, 1)
+    let first = play(mut w, 59.0, good)
+    assert count(first, .Halfway) == 0
+    let _ = play(mut w, 20.0, { (_w: World, _l: Vec<Event>) -> [Intent; 2] => [GONE, STAND] })
+    let second = play(mut w, 2.0, good)
+    assert count(second, .Halfway) == 1
+    let third = play(mut w, 58.0, good)
+    assert count(third, .Finished) == 0
+    let fourth = play(mut w, 10.0, good)
+    assert count(fourth, .Finished) == 1
+}
+test "two players share the stars" {
+    let w = World.new(2, 4)
+    let all = play(mut w, 60.0, { (_w: World, _l: Vec<Event>) -> [Intent; 2] => [RUN, RUN] })
+    assert w.stars() == count(all, .Star { player: 0 }) + count(all, .Star { player: 1 })
+    assert count(all, .Star { player: 1 }) > 0
+    assert count(all, .Bump { player: 1 }) > 0
+}
+test "one of two leaving pauses both" {
+    let w = World.new(2, 4)
+    let all = play(mut w, 2.0, { (_w: World, _l: Vec<Event>) -> [Intent; 2] => [RUN, GONE] })
+    assert all == [Event.Paused]
+}
+test "a hidden tab does not skip ahead" {
+    let w = World.new(1, 1)
+    let v = World.new(1, 1)
+    let _ = play(mut w, 2.0, { (_w: World, _l: Vec<Event>) -> [Intent; 2] => [RUN, STAND] })
+    let _ = play(mut v, 2.0, { (_w: World, _l: Vec<Event>) -> [Intent; 2] => [RUN, STAND] })
+    let _ = w.step(30.0, [RUN, STAND])
+    let _ = v.step(0.1, [RUN, STAND])
+    assert w.gone() == v.gone() && w.time() == v.time()
+}
+test "a jump is seen at once and comes down again" {
+    let w = World.new(1, 1)
+    let _ = w.step(0.016, [Intent { jump: true, ..RUN }, STAND])
+    let _ = w.step(0.2, [RUN, STAND])
+    let _ = w.step(0.2, [RUN, STAND])
+    assert w.runner(0).height > 0.3
+    let _ = play(mut w, 1.0, { (_w: World, _l: Vec<Event>) -> [Intent; 2] => [RUN, STAND] })
+    assert w.runner(0).height == 0.0
+}

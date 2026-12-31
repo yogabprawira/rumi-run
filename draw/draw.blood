@@ -1,1 +1,178 @@
+/// Draws many things a picture: each mesh once, with a list of where it stands.
 namespace draw
+
+pub const MOST: u64 = 96      // of one mesh in one picture
+pub const BONES: u64 = 65
+pub const SKINNED: u64 = 4    // bodies that bend, in one picture
+priv const FRAME_BYTES: u32 = 704  // two matrices, three vectors, 32 blobs: 128 + 48 + 512, rounded up
+priv const THING_BYTES: u64 = 160
+
+@derive(Copy)
+pub struct Camera { pub eye: math.Vec3, pub to: math.Vec3, pub fov: f32 = 0.9 }
+
+/// tints in the order hair, skin, top, bottom, shoes
+@derive(Copy)
+pub struct Thing {
+    pub mesh: u64
+    pub at: math.Vec3 = math.Vec3.ZERO
+    pub turn: f32 = 0.0
+    pub scale: f32 = 1.0
+    pub tilt: f32 = 0.0
+    pub skin: Option<u64> = .None
+    pub tints: [math.Vec3; 5] = [math.Vec3.ONE, math.Vec3.ONE, math.Vec3.ONE, math.Vec3.ONE, math.Vec3.ONE]
+    pub glow: f32 = 0.0
+    pub sway: f32 = 0.0
+}
+@derive(Copy)
+pub struct Blob { pub x: f32, pub z: f32, pub wide: f32, pub dark: f32 = 0.35 }
+
+priv struct Piece { points: u32, order: u32, count: u32, bind: u32 }
+priv struct Mesh { things: u32, pieces: Vec<Piece> }
+
+pub struct Draw {
+    priv way: u32, priv sky: u32, priv done: u32
+    priv of_thing: u32, priv of_done: u32, priv smooth_: u32
+    priv frame: u32, priv bones: u32, priv all: u32
+    priv many: u32, priv flat: u32, priv deep: u32, priv last: u32
+    priv size: (u32, u32)
+    priv meshes: Vec<Mesh>
+}
+
+pub fn push_f32(mut to: std.bytes.Bytes, x: f32) { to.push_u32_le(x.to_bits()) }
+pub fn push_vec(mut to: std.bytes.Bytes, v: math.Vec3, w: f32) { push_f32(mut to, v.x); push_f32(mut to, v.y); push_f32(mut to, v.z); push_f32(mut to, w) }
+pub fn push_mat(mut to: std.bytes.Bytes, m: math.Mat4) {
+    for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis] { push_f32(mut to, c.x); push_f32(mut to, c.y); push_f32(mut to, c.z); push_f32(mut to, c.w) }
+}
+
+/// Which of a person's five colours a material takes. The rest keep their own.
+pub fn tint_of(name: str) -> f32 {
+    match name { "hair" => 0.0, "skin" => 1.0, "top" => 2.0, "bottom" => 3.0, "shoes" => 4.0, _ => -1.0 }
+}
+
+pub fn Draw.open() -> Option<Draw> needs { Chip } {
+    if Chip.open(c"Rumi Run", 1280, 720, 0) != 0 { return .None }
+    let toon = Chip.shader(fetch("draw/toon.wgsl")?.view_of())
+    let last = Chip.shader(fetch("draw/finish.wgsl")?.view_of())
+    // slots: binding, kind (0 uniform, 1 picture, 2 sampler, 3 storage), id, layer
+    let of_frame = Chip.layout([0, 0, 0, 0, 1, 3, 0, 0], 2)
+    let of_thing = Chip.layout([0, 3, 0, 0, 1, 0, 0, 0], 2)
+    let of_done = Chip.layout([0, 1, 0, 0, 1, 2, 0, 0], 2)
+    let frame = Chip.buffer(FRAME_BYTES, 4)
+    let bones = Chip.buffer((BONES * SKINNED * 64).to_u32(), 8)
+    // points: slot, kind (2 three f32, 4 four u8, 5 four u8 as 0..1), offset, location
+    let points: [u32; 16] = [0, 2, 0, 0, 0, 2, 12, 1, 0, 4, 32, 2, 0, 5, 36, 3]
+    //              shader colour colour2 depth samples write compare cull blend lines bias slope strides       each layouts              cover
+    let way = Chip.pipeline([toon, 0, SCREEN, 1, 4, 1, 1, 0, 0, 0, 0, 0, 56, 0, 0, 0, 0, of_frame, of_thing, 0, 0, 0], c"vs", c"fs", points, 4)
+    let sky = Chip.pipeline([toon, 0, SCREEN, 1, 4, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, of_frame, 0, 0, 0, 0], c"whole", c"heaven", points, 0)
+    let done = Chip.pipeline([last, 0, SCREEN, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, of_done, 0, 0, 0, 0], c"whole", c"finish", points, 0)
+    let all = Chip.bind(of_frame, [0, 0, frame, 0, 1, 3, bones, 0], 2)
+    .Some(Draw { way, sky, done, of_thing, of_done, smooth_: Chip.sampler(0), frame, bones, all, many: 0, flat: 0, deep: 0, last: 0, size: (0, 0), meshes: [] })
+}
+
+/// Hands a model to the chip. Answers with its number, for `Thing.mesh`. `ground`: shadows fall on it.
+pub fn Draw.load(mut d: Draw, m: model.Model, ground: bool = false) -> u64 needs { Chip } {
+    let things = Chip.buffer((MOST * THING_BYTES).to_u32(), 8)
+    let pieces: Vec<Piece> = []
+    for p in m.parts {
+        let points = Chip.buffer(p.points.len().to_u32(), 1)
+        Chip.fill(points, 0, p.points.view_of())
+        let order = Chip.buffer(p.order.len().to_u32(), 2)
+        Chip.fill(order, 0, p.order.view_of())
+        let paint: view model.Material = m.materials[p.material]
+        let b = std.bytes.Bytes.new()
+        push_mat(mut b, p.lies)
+        for x in paint.colour { push_f32(mut b, x) }
+        push_f32(mut b, tint_of(paint.name))
+        push_f32(mut b, if p.bends { 1.0 } else { 0.0 })
+        push_f32(mut b, if ground { 1.0 } else { 0.0 })
+        push_f32(mut b, (1.0 - paint.rough).max(0.0))
+        let about = Chip.buffer(96, 4)
+        Chip.fill(about, 0, b.view_of())
+        let bind = Chip.bind(d.of_thing, [0, 3, things, 0, 1, 0, about, 0], 2)
+        pieces.push(Piece { points, order, count: p.count.to_u32(), bind })
+    }
+    d.meshes.push(Mesh { things, pieces: move pieces })
+    d.meshes.len() - 1
+}
+
+/// The pictures drawn into fit the window; made again when it changes.
+priv fn Draw.fit(mut d: Draw) needs { Chip } {
+    let seen: [u32; 36] = [0; 36]
+    Chip.look(mut seen)
+    let size = (std.num.max(seen[10], 1), std.num.max(seen[11], 1))
+    if size == d.size { return }
+    for t in [d.many, d.flat, d.deep] { if t != 0 { Chip.free(1, t) } }
+    d.size = size
+    let (w, h) = size
+    d.many = Chip.texture([w, h, 1, 1, 4, 0, 1])
+    d.flat = Chip.texture([w, h, 1, 1, 1, 0, 3])
+    d.deep = Chip.texture([w, h, 1, 1, 4, 4, 1])
+    d.last = Chip.bind(d.of_done, [0, 1, d.flat, 0, 1, 2, d.smooth_, 0], 2)
+}
+
+pub fn Thing.place(t: Thing) -> math.Mat4 {
+    let turn = math.Quat.from_rotation_y(t.turn).mul(math.Quat.from_rotation_z(t.tilt))
+    math.Mat4.from_scale_rotation_translation(math.Vec3.ONE.scale(t.scale), turn, t.at)
+}
+
+/// Draws one picture and waits for the screen. `skins`: BONES matrices for each body that bends.
+pub fn Draw.frame(mut d: Draw, cam: Camera, seconds: f32, things: [Thing], skins: [math.Mat4], blobs: [Blob]) needs { Chip } {
+    let _ = Chip.begin(1)
+    d.fit()
+    let (w, h) = d.size
+    let see = math.Mat4.perspective_rh_zo(cam.fov, w.to_f32() / h.to_f32(), 0.1, 400.0).mul(math.Mat4.look_at_rh(cam.eye, cam.to, math.Vec3.Y))
+    let b = std.bytes.Bytes.with_capacity(FRAME_BYTES.to_u64())
+    push_mat(mut b, see)
+    push_mat(mut b, see.try_inverse() ?? math.Mat4.IDENTITY)
+    push_vec(mut b, cam.eye, 0.0)
+    push_vec(mut b, math.Vec3.new(0.45, 0.95, -0.55), seconds)
+    let n = std.num.min(blobs.len(), 32)
+    push_vec(mut b, math.Vec3.new(w.to_f32(), h.to_f32(), n.to_f32()), 0.0)
+    for i in 0..n { push_vec(mut b, math.Vec3.new(blobs[i].x, blobs[i].z, blobs[i].wide), blobs[i].dark) }
+    Chip.fill(d.frame, 0, b.view_of())
+    if skins.len() > 0 {
+        let s = std.bytes.Bytes.with_capacity(skins.len() * 64)
+        for m in skins { push_mat(mut s, m) }
+        Chip.fill(d.bones, 0, s.view_of())
+    }
+    let counts: Vec<u32> = []
+    for k in 0..d.meshes.len() {
+        let list = std.bytes.Bytes.new()
+        let n: u64 = 0
+        for t in things {
+            if t.mesh != k || n >= MOST { continue }
+            push_mat(mut list, t.place())
+            for c in t.tints { push_vec(mut list, c, 1.0) }
+            push_f32(mut list, match t.skin { .Some(i) => (i * BONES).to_f32(), .None => -1.0 })
+            push_f32(mut list, t.glow)
+            push_f32(mut list, 0.0)
+            push_f32(mut list, t.sway)
+            n += 1
+        }
+        if n > 0 { Chip.fill(d.meshes[k].things, 0, list.view_of()) }
+        counts.push(n.to_u32())
+    }
+    let one: f32 = 1.0
+    // colour, resolve, colour2, depth, layer, keep depth, keep colour, far, clear
+    Chip.pass([d.many, d.flat, 0, d.deep, 0, 0, 0, one.to_bits(), 0, 0, 0, one.to_bits()])
+    Chip.set(0, d.all)
+    Chip.use_way(d.way)
+    for k in 0..d.meshes.len() {
+        if counts[k] == 0 { continue }
+        for p in d.meshes[k].pieces {
+            Chip.set(1, p.bind)
+            Chip.points(0, p.points)
+            Chip.order(p.order, 1)
+            Chip.draw_order(p.count, counts[k], 0)
+        }
+    }
+    Chip.use_way(d.sky)
+    Chip.draw(3, 1)
+    Chip.pass_end()
+    Chip.pass([SCREEN, 0, 0, 0, 0, 0, 0, one.to_bits(), 0, 0, 0, one.to_bits()])
+    Chip.use_way(d.done)
+    Chip.set(0, d.last)
+    Chip.draw(3, 1)
+    Chip.pass_end()
+    Chip.end()
+}

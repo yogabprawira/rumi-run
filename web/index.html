@@ -1,2 +1,10 @@
-<!doctype html>
-<title>Rumi Run</title>
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Rumi Run</title>
+<style>html,body{margin:0;height:100%;background:#dcebfb}canvas{position:fixed;inset:0;width:100%;height:100%}</style>
+<canvas></canvas>
+<script type="module">
+import { start } from './vendor/bloodlathe/page.mjs';
+import { startCamera, latest, tracking } from './camera.js';
+globalThis.tracking = tracking; globalThis.startCamera = startCamera;
+if (!location.search.includes('nocam')) startCamera(2).catch(e => { globalThis.camfail = String(e) });
+start('game', '/', m => ({ rumi_bodies(at) { m.f32(at, 28).set(latest()) } }));
+</script></html>

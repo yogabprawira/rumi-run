@@ -1,5 +1,15 @@
 /// game: watches the players' bodies, runs the rules and draws the world.
 Package {
     name: "game"
-    deps: [Dep { name: "math", source: .Blood }]
+    deps: [
+        Dep { name: "math", source: .Blood }
+        Dep { name: "model", caps: [.Fs] }
+        Dep { name: "moves", caps: [.Fs] }
+        Dep { name: "rules", caps: [] }
+        Dep { name: "draw", caps: [.Fs], allow_ffi: true }
+    ]
+    ffi: .Some { value: Ffi {
+        symbols: ["rumi_*", "start"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    } }
 }

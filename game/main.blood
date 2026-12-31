@@ -1,0 +1,33 @@
+/// The proof: one body jogging while the camera watches.
+namespace game
+
+extern service Page {
+    fn bodies(@ptr mut out: [f32]) -> () = "rumi_bodies"
+}
+
+fn play() needs { draw.Chip, Page } {
+    let .Some(d) = draw.Draw.open() else { return draw.say("no graphics") }
+    let file = draw.fetch("assets/mannequin.glb") ?? []
+    let body = model.read(file.view_of()) ?? { return draw.say("the body can't be read") }
+    let moves_file = draw.fetch("assets/humanoid.moves") ?? []
+    let lib = moves.library(moves_file.view_of(), body) ?? { return draw.say("the moves can't be read") }
+    let jog = lib.find("Jog_Fwd_Loop") ?? 0
+    let me = d.load(body)
+    let now: Vec<model.Stand> = []
+    let at: Vec<math.Mat4> = []
+    let skin: Vec<math.Mat4> = []
+    let seen: [f32; 28] = [0.0; 28]
+    while true {
+        let t = draw.Chip.seconds().to_f32()
+        Page.bodies(mut seen)
+        lib.pose(jog, t, mut now)
+        body.stand(now, mut at, mut skin)
+        let tint = math.Vec3.new(0.62, 0.78, 0.95)
+        let side = if seen[6] > 0.5 { (0.5 - seen[0] / 1.333) * -3.0 } else { 0.0 }
+        d.frame(draw.Camera { eye: math.Vec3.new(0.0, 2.4, -4.2), to: math.Vec3.new(0.0, 1.0, 3.0) }, t,
+            [draw.Thing { mesh: me, at: math.Vec3.new(side, 0.0, 0.0), skin: .Some(0), tints: [tint, tint, tint, tint, tint] }],
+            skin.view_of(), [draw.Blob { x: side, z: 0.0, wide: 0.6 }])
+    }
+}
+
+@export("start") pub fn start() { provide { draw.Chip, Page } { play() } }

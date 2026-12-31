@@ -1,8 +1,12 @@
-/// draw: soft pastel 3D drawing over WebGPU.
+/// draw: soft pastel 3D drawing over WebGPU. The calls are Bloodlathe's bridge, web/vendor/bloodlathe/host.mjs.
 Package {
     name: "draw"
     deps: [
         Dep { name: "math", source: .Blood }
         Dep { name: "model", caps: [.Fs] }
     ]
+    ffi: .Some { value: Ffi {
+        symbols: ["host_*", "page_*"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    } }
 }

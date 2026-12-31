@@ -1,0 +1,43 @@
+/// The browser's side of drawing: every call is answered by web/vendor/bloodlathe. Handles are small numbers, 0 is nothing.
+namespace draw
+
+pub const SCREEN: u32 = 0xFFFF_FFFF
+
+pub extern service Chip {
+    fn open(title: std.ffi.CStr, wide: u32, high: u32, flags: u32) -> u32 = "host_open"
+    fn faults() -> u32 = "host_faults"
+    fn look(@ptr mut out: [u32]) -> () = "host_look"
+    fn shader(code: [u8]) -> u32 = "host_shader"
+    fn buffer(size: u32, usage: u32) -> u32 = "host_buffer"
+    fn fill(id: u32, at: u32, data: [u8]) -> () = "host_fill"
+    fn texture(@ptr what: [u32]) -> u32 = "host_texture"
+    fn sampler(kind: u32) -> u32 = "host_sampler"
+    fn free(kind: u32, id: u32) -> () = "host_free"
+    fn pipeline(@ptr what: [u32], vs: std.ffi.CStr, fs: std.ffi.CStr, @ptr points: [u32], n: u32) -> u32 = "host_pipeline"
+    fn layout(@ptr slots: [u32], n: u32) -> u32 = "host_layout"
+    fn bind(layout: u32, @ptr slots: [u32], n: u32) -> u32 = "host_bind"
+    fn begin(screen: u32) -> u32 = "host_begin"
+    fn pass(@ptr what: [u32]) -> () = "host_pass"
+    fn use_way(id: u32) -> () = "host_use"
+    fn set(group: u32, id: u32) -> () = "host_set"
+    fn points(slot: u32, id: u32) -> () = "host_points"
+    fn order(id: u32, wide: u32) -> () = "host_order"
+    fn draw(count: u32, times: u32) -> () = "host_draw"
+    fn draw_order(count: u32, times: u32, first: u32) -> () = "host_draw_order"
+    fn pass_end() -> () = "host_pass_end"
+    fn end() -> () = "host_end"
+    fn file(name: [u8]) -> u32 = "page_file"
+    fn take(mut out: [u8]) -> () = "page_take"
+    fn seconds() -> f64 = "page_seconds"
+    fn say(words: [u8]) -> () = "page_say"
+}
+
+/// Fetches a file by its address in web/. Nothing: it isn't there.
+pub fn fetch(name: str) -> Option<Vec<u8>> needs { Chip } {
+    let n = Chip.file(std.bytes.of_str(name).view_of())
+    if n == SCREEN { return .None }
+    let out: Vec<u8> = Vec.filled<u8>(n.to_u64(), 0)
+    Chip.take(mut out)
+    .Some(move out)
+}
+pub fn say(words: str) needs { Chip } { Chip.say(std.bytes.of_str(words).view_of()) }

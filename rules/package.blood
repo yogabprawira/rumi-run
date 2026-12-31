@@ -1,0 +1,5 @@
+/// rules: from body points to intent, and from intent to what happens on the path. Touches nothing outside.
+Package {
+    name: "rules"
+    caps: []
+}

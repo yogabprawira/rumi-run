@@ -1,0 +1,122 @@
+namespace rules
+
+// A made-up person: torso length, how far off the ground, to the side and which knee is up, all in torsos.
+@derive(Copy) priv struct Pose { up: f32 = 0.0, aside: f32 = 0.0, knee: f32 = 0.0 }
+priv fn person(torso: f32, by: Pose = Pose {}) -> Body {
+    let Pose { up, aside, knee } = by
+    let hip = 0.85 - torso * 1.8 - up * torso
+    Body {
+        hip_x: 0.667 + aside * torso, hip_y: hip, shoulder_y: hip - torso,
+        knee_l_y: hip + torso * (0.9 - knee.max(0.0)), knee_r_y: hip + torso * (0.9 + knee.min(0.0)),
+        ankle_y: hip + torso * 1.8, seen: 0.9,
+    }
+}
+// 30 readings a second from `from`, for `long` seconds.
+priv fn live(mut t: Tracker, from: f32, long: f32, how: f32 -> Body) -> Vec<Intent> {
+    let out: Vec<Intent> = []
+    for i in 0..(long * 30.0).to_u64() {
+        let s = i.to_f32() / 30.0
+        out.push(t.step(.Some(how(s)), from + s, Tuning {}))
+    }
+    out
+}
+priv fn ready(torso: f32) -> Tracker {
+    let t = Tracker.new()
+    for i in 0..100 { let _ = t.check(.Some(person(torso)), i.to_f32() / 30.0) }
+    t
+}
+priv fn jumps(all: Vec<Intent>) -> u64 { all.filter({ i => i.jump }).len() }
+priv fn wave(x: f32) -> f32 { (x * std.f32.TAU).sin() }
+priv const CHILD: f32 = 0.15
+priv const ADULT: f32 = 0.27
+
+test "standing still does nothing" {
+    for size in [CHILD, ADULT] {
+        let t = ready(size)
+        let all = live(mut t, 4.0, 5.0, { s => person(size, up: 0.02 * wave(s * 7.0), aside: 0.02 * wave(s * 5.0), knee: 0.02 * wave(s * 9.0)) })
+        assert jumps(all) == 0
+        for i in all { assert i.lane == 0 && i.effort == 0.0 && i.here }
+    }
+}
+test "a small hop is one jump" {
+    for size in [CHILD, ADULT] {
+        let t = ready(size)
+        let all = live(mut t, 4.0, 1.0, { s => person(size, up: if s < 0.4 { 0.33 * (s / 0.4 * std.f32.PI).sin() } else { 0.0 }) })
+        assert jumps(all) == 1
+    }
+}
+test "running is not jumping" {
+    for size in [CHILD, ADULT] {
+        let t = ready(size)
+        let all = live(mut t, 4.0, 5.0, { s => person(size, up: 0.13 * wave(s * 1.5).abs(), knee: 0.3 * wave(s * 1.5)) })
+        assert jumps(all) == 0
+        for i in 30..all.len() { assert all[i].effort > 0.6 }
+    }
+}
+test "bouncing on the spot without lifting the knees also runs" {
+    let t = ready(CHILD)
+    let all = live(mut t, 4.0, 3.0, { s => person(CHILD, up: 0.14 * wave(s * 1.5).abs()) })
+    assert jumps(all) == 0
+    assert all[80].effort > 0.6
+}
+test "stopping slows down" {
+    let t = ready(CHILD)
+    let _ = live(mut t, 4.0, 3.0, { s => person(CHILD, knee: 0.3 * wave(s * 1.5)) })
+    let all = live(mut t, 7.0, 2.0, { _ => person(CHILD) })
+    assert all[37].effort < 0.1
+}
+test "jumping while running counts" {
+    let t = ready(CHILD)
+    let all = live(mut t, 4.0, 3.0, { s =>
+        let hop = if s > 1.5 && s < 1.95 { 0.4 * ((s - 1.5) / 0.45 * std.f32.PI).sin() } else { 0.1 * wave(s * 1.5).abs() }
+        person(CHILD, up: hop, knee: 0.3 * wave(s * 1.5))
+    })
+    assert jumps(all) == 1
+}
+test "bending down is not a jump" {
+    let t = ready(CHILD)
+    let all = live(mut t, 4.0, 2.0, { s => Body { shoulder_y: person(CHILD).shoulder_y + 0.05 * wave(s).abs(), hip_y: person(CHILD).hip_y - 0.05 * wave(s).abs(), ..person(CHILD) } })
+    assert jumps(all) == 0
+}
+test "his left is screen left" {
+    let t = ready(CHILD)
+    let last = live(mut t, 4.0, 0.5, { _ => person(CHILD, aside: 0.8) })
+    assert last[14].lane == -1
+    let back = live(mut t, 4.5, 0.5, { _ => person(CHILD, aside: 0.4) })
+    assert back[14].lane == 0
+    let same = live(mut t, 5.0, 0.5, { _ => person(CHILD, aside: 0.6) })
+    assert same[14].lane == 0
+    let right = live(mut t, 5.5, 0.5, { _ => person(CHILD, aside: -0.8) })
+    assert right[14].lane == 1
+}
+test "too close asks to step back" {
+    let t = Tracker.new()
+    for i in 0..200 { assert t.check(.Some(Body { ankle_y: 0.99, ..person(CHILD) }), i.to_f32() / 30.0) == .StepBack }
+    assert t.check(.None, 8.0) == .NotSeen
+}
+test "the check takes three still seconds" {
+    let t = Tracker.new()
+    assert t.check(.Some(person(CHILD)), 0.0) == .Hold { done: 0.0 }
+    assert t.check(.Some(person(CHILD)), 2.9) != .Ready
+    assert t.check(.Some(person(CHILD)), 3.0) == .Ready
+    let u = Tracker.new()
+    let _ = u.check(.Some(person(CHILD)), 0.0)
+    assert u.check(.Some(person(CHILD, aside: 0.5)), 2.0) == .Hold { done: 0.0 }
+    assert u.check(.Some(person(CHILD, aside: 0.5)), 3.5) != .Ready
+}
+test "gone for a moment" {
+    let t = ready(CHILD)
+    let _ = t.step(.Some(person(CHILD)), 4.0, Tuning {})
+    assert t.step(.None, 4.5, Tuning {}).here
+    assert !t.step(.None, 5.0, Tuning {}).here
+    assert t.step(.Some(person(CHILD)), 5.1, Tuning {}).here
+}
+priv fn at(x: f32) -> Body { Body { hip_x: x, ..person(CHILD) } }
+test "a passer-by does not steal a player" {
+    let two = pair([0.93, 0.40], [at(0.10), at(0.42), at(0.90)], 0.35)
+    assert two[0] == .Some(at(0.90))
+    assert two[1] == .Some(at(0.42))
+    let one = pair([0.93, 0.40], [at(0.45)], 0.35)
+    assert one[0] is .None
+    assert one[1] == .Some(at(0.45))
+}

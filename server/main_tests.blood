@@ -5,7 +5,7 @@ priv fn put(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 test "files come with the types Chrome insists on" {
-    provide { std.sys.MemFs, Site, http.Call.Loopback } {
+    provide { std.sys.MemFs, Mute, Site, http.Call.Loopback } {
         std.sys.Fs.make_dir_all("web")?
         put("web/index.html")?
         put("web/a.wasm")?
@@ -18,7 +18,7 @@ test "files come with the types Chrome insists on" {
 }
 
 test "nothing outside web is served" {
-    provide { std.sys.MemFs, Site, http.Call.Loopback } {
+    provide { std.sys.MemFs, Mute, Site, http.Call.Loopback } {
         std.sys.Fs.make_dir_all("web")?
         put("secret")?
         assert http.call(.Get, "/../secret").status != 200

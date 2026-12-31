@@ -1,0 +1,159 @@
+/// The big sister's voice: each line is made once by ElevenLabs, then kept in web/assets/voice.
+namespace server
+
+@derive(Copy, Eq, Show)
+pub enum Trouble { NoKey, BadKey, NoCredit, Offline }
+pub service Singer { fn sing(text: str) -> Vec<u8> fails { Trouble } }
+/// Nobody sings: for tests that are about something else.
+pub layer Mute: Singer { fn sing(_text: str) -> Vec<u8> fails { Trouble } { fail Trouble.NoKey } }
+
+/// player: whose name is in it, -1 for either
+@derive(Eq, Show)
+pub struct Line { pub cue: str, pub player: i64, pub text: str }
+@derive(std.Json, Eq, Show)
+pub struct Clip { pub cue: str, pub player: i64, pub words: str, pub file: str }
+@derive(std.Json, Eq, Show)
+pub struct Clips { pub clips: Vec<Clip>, pub missing: u64, pub problem: str }
+@derive(std.Json)
+pub struct Wish { pub names: Vec<str>, pub make: u64 }
+
+priv const VOICE: str = "cgSgspJ2msm6clMCkdW9" // Jessica: playful, bright, warm
+priv const MODEL: str = "eleven_v4"
+pub const KEPT: str = "web/assets/voice"
+
+/// {n} is a name. A line with one is made for each player; the first and the last name both at once.
+priv const SAID: [(str, str); 16] = [
+    ("ready", "[warmly] Hi {n}! I'm so happy you're here. Are you ready to run?"),
+    ("go", "[excited] Three... two... one... go, go, go!"),
+    ("jump", "[excited] Jump, {n}!"),
+    ("jump", "[playfully] Big jump!"),
+    ("side", "[excited] Step to the side, {n}!"),
+    ("side", "[playfully] Scoot over!"),
+    ("jumped", "[laughing] Wow, {n}! What a jump!"),
+    ("jumped", "[excited] Yes! You did it!"),
+    ("dodged", "[happily] So quick, {n}!"),
+    ("bump", "[giggles] Oopsie! That's okay, {n}. Keep going!"),
+    ("bump", "[gently] Boing! You're doing great."),
+    ("slow", "[warmly] Come on, {n}, let's run together!"),
+    ("star", "[delighted] Ooh, a star!"),
+    ("halfway", "[excited] You're halfway there, {n}! I'm so proud of you!"),
+    ("back", "[gently] I'll wait right here for you."),
+    ("finish", "[cheering] You did it, {n}! Hooray! Let's dance!"),
+]
+
+/// Up to 20 letters of any language, with spaces, - and ' between them. Brackets would direct the voice, so they are no name.
+pub fn clean_name(raw: str) -> Option<str> {
+    let name = raw.trim()
+    let (all, letters) = (0u64, 0u64)
+    for c in name.chars() {
+        all += 1
+        let letter = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 0xC0 && c <= 0x1FFF) || (c >= 0x3040 && c <= 0xD7FF)
+        if letter { letters += 1 } else if c != 32 && c != 39 && c != 45 && c != 0x2019 { return .None }
+    }
+    if letters == 0 || all > 20 { .None } else { .Some(name) }
+}
+
+pub fn lines(names: Vec<str>) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for (cue, text) in SAID {
+        if !text.contains("{n}") {
+            out.push(Line { cue: cue.clone(), player: -1, text: text.clone() })
+        } else if cue == "ready" || cue == "finish" {
+            out.push(Line { cue: cue.clone(), player: -1, text: text.replace("{n}", std.text.join(names, " and ")) })
+        } else {
+            for i in 0..names.len() { out.push(Line { cue: cue.clone(), player: i.to_i64(), text: text.replace("{n}", names[i]) }) }
+        }
+    }
+    out
+}
+
+/// The words alone, for the screen.
+pub fn shown(text: str) -> str {
+    let end = text.find("]") ?? { return text.clone() }
+    let rest: view str = text[end + 1..text.len()]
+    rest.trim()
+}
+
+/// What an answer of ElevenLabs means. Nothing: all is well.
+pub fn trouble(status: u64, body: str) -> Option<Trouble> {
+    if status == 200 { return .None }
+    if status == 402 || body.contains("quota_exceeded") { return .Some(.NoCredit) }
+    if status == 401 || status == 403 { return .Some(.BadKey) }
+    .Some(.Offline)
+}
+priv fn Trouble.word(t: Trouble) -> str {
+    match t { .NoKey => "no_key", .BadKey => "bad_key", .NoCredit => "no_credit", .Offline => "offline" }
+}
+
+/// The real one. curl reads the key out of its file itself: it is in no argument, no log and not in this program.
+pub layer Singer.ElevenLabs: Singer needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    fn sing(text: str) -> Vec<u8> fails { Trouble } {
+        let home = std.sys.Env.var("HOME") ?? ""
+        let key = "$home/.config/rumi-run/elevenlabs.key"
+        if !(std.sys.Fs.exists(key) ?? false) { fail Trouble.NoKey }
+        let file = "$KEPT/making"
+        let cmd = std.sys.command("/usr/bin/curl")
+        let body = std.json.encode(Song { text: text.clone(), model_id: MODEL.clone() })
+        cmd.args = ["--silent", "--max-time", "40", "--variable", "key@$key", "--expand-header", "xi-api-key: {{key:trim}}", "--header", "Content-Type: application/json",
+            "--data-raw", move body, "--output", file.clone(), "--write-out", "%{http_code}", "https://api.elevenlabs.io/v1/text-to-speech/$VOICE?output_format=mp3_44100_128"]
+        let said = std.sys.Process.run_status(cmd) ?? fail Trouble.Offline
+        let status = std.num.parse_u64(said.stdout.trim()) ?? 0
+        let got = std.sys.Fs.read(file) ?? fail Trouble.Offline
+        std.sys.Fs.remove(file) ?? ()
+        if trouble(status, std.text.from_utf8_slice(got.view_of()) ?? "") is .Some(t) { fail t }
+        got
+    }
+}
+@derive(std.Json)
+priv struct Song { text: str, model_id: str }
+
+priv fn file_of(text: str) -> str {
+    let h = std.hash.Blake3.new()
+    h.update(std.bytes.of_str("$MODEL|$VOICE|$text").view_of())
+    let name = ""
+    let all = h.finish()
+    for i in 0..12 { for d in [all[i] >> 4, all[i] & 15] { name.push_byte(if d < 10 { d + 48 } else { d + 87 }) } }
+    "$name.mp3"
+}
+
+/// Every line for these names, making up to `make` that aren't there yet. Stops at the first trouble; what is made is kept.
+pub fn clips(names: Vec<str>, make: u64) -> Clips needs { Singer, std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(KEPT)?
+    let out = Clips { clips: [], missing: 0, problem: "" }
+    let left = make
+    for l in lines(names) {
+        let name = file_of(l.text)
+        let at = "$KEPT/$name"
+        let here = std.sys.Fs.exists(at)?
+        if !here && left > 0 {
+            left -= 1
+            try {
+                let sound = Singer.sing(l.text)?
+                std.sys.Fs.write("$at.new", sound)?
+                std.sys.Fs.rename("$at.new", at)?
+                here = true
+            } catch {
+                Trouble.NoKey => { out.problem = Trouble.NoKey.word(); left = 0 }
+                Trouble.BadKey => { out.problem = Trouble.BadKey.word(); left = 0 }
+                Trouble.NoCredit => { out.problem = Trouble.NoCredit.word(); left = 0 }
+                Trouble.Offline => { out.problem = Trouble.Offline.word(); left = 0 }
+                std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+            }
+        }
+        if !here { out.missing += 1 }
+        out.clips.push(Clip { cue: l.cue.clone(), player: l.player, words: shown(l.text), file: if here { "/assets/voice/$name" } else { "" } })
+    }
+    out
+}
+
+/// POST /api/voice. Only our own page may ask, so that no other website can spend the credits.
+pub fn answer(req: http.Request) -> http.Response needs { Singer, std.sys.Fs } {
+    let from = req.header("origin") ?? ""
+    if from != "http://localhost:$PORT" && from != "http://127.0.0.1:$PORT" { return http.Response.text(403, "only the game may ask") }
+    let wish = std.json.decode<Wish>(std.text.from_utf8_slice(req.body_bytes()) ?? "") ?? { return http.Response.text(400, "not understood") }
+    let names: Vec<str> = []
+    for n in wish.names { names.push(clean_name(n) ?? { return http.Response.text(400, "that isn't a name") }) }
+    if names.len() == 0 || names.len() > 2 { return http.Response.text(400, "one name or two") }
+    let all = clips(names, wish.make) ?? { return http.Response.text(500, "the clips can't be saved") }
+    http.Response.json(200, all)
+}

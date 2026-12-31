@@ -1,0 +1,95 @@
+namespace server
+
+/// Stands in for ElevenLabs: counts what it is asked, and breaks at the `breaks`th.
+service Asked { fn count() -> u64 }
+
+priv layer Fake.Desk(breaks: u64, trouble: Trouble): Singer, Asked {
+    let asked: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+    fn sing(text: str) -> Vec<u8> fails { Trouble } {
+        let n = std.sync.Shared.with_mutex(asked, { mut a => a.push(text.clone()); a.len() })
+        if n == breaks { fail trouble }
+        std.bytes.of_str("mp3 $text")
+    }
+    fn count() -> u64 { std.sync.Shared.with_mutex(asked, { a => a.len() }) }
+}
+priv const HOME: str = "Origin: http://localhost:8080\r\nContent-Type: application/json\r\n"
+priv fn ask(body: str) -> Clips needs { http.App } fails { std.json.Bad, std.Malformed } {
+    let r = http.call(.Post, "/api/voice", HOME, body)
+    std.json.decode<Clips>(std.text.from_utf8_slice(r.body.as_bytes())?)?
+}
+
+test "names are only names" {
+    assert clean_name("  Rumi ") == .Some("Rumi")
+    assert clean_name("Zoë-Mae") == .Some("Zoë-Mae")
+    assert clean_name("D'Angelo") == .Some("D'Angelo")
+    assert clean_name("Mary Ann") == .Some("Mary Ann")
+    assert clean_name("ルミ") == .Some("ルミ")
+    for bad in ["", "   ", "[shouting]", "🦄", "abcdefghijklmnopqrstu", "a\nb", "<b>", "12", "-'"] { assert clean_name(bad) is .None }
+}
+test "one child's lines" {
+    let all = lines(["Rumi"])
+    assert all.len() == 16
+    let letters: u64 = 0
+    for l in all { letters += l.text.len(); assert !l.text.contains("{n}"); assert l.text.starts_with("[") }
+    assert letters < 1000
+    assert all[0].text == "[warmly] Hi Rumi! I'm so happy you're here. Are you ready to run?"
+}
+test "two players each hear their own name" {
+    let all = lines(["Rumi", "Dad"])
+    assert all[0].text.contains("Hi Rumi and Dad!")
+    let mine = all.filter({ l => l.cue == "jumped" && l.player == 0 && l.text.contains("Rumi") })
+    let his = all.filter({ l => l.cue == "jumped" && l.player == 1 && l.text.contains("Dad") })
+    assert mine.len() == 1 && his.len() == 1
+}
+test "what is shown has no directions for the voice" {
+    assert shown("[warmly] Hi Rumi!") == "Hi Rumi!"
+}
+test "clips are made once and kept" {
+    provide { std.sys.MemFs, Fake.Desk(0, .Offline), Site, http.Call.Loopback } {
+        let first = ask(r#"{"names":["Rumi"],"make":99}"#)?
+        assert first.missing == 0 && first.problem == ""
+        assert Asked.count() == 16
+        let again = ask(r#"{"names":["Rumi"],"make":99}"#)?
+        assert again.missing == 0 && Asked.count() == 16
+        assert http.call(.Get, first.clips[0].file).status == 200
+    }
+}
+test "asking with make 0 only looks" {
+    provide { std.sys.MemFs, Fake.Desk(0, .Offline), Site, http.Call.Loopback } {
+        assert ask(r#"{"names":["Rumi"],"make":0}"#)?.missing == 16
+        assert Asked.count() == 0
+    }
+}
+test "a failure keeps what is there and says why" {
+    for (t, word) in [(Trouble.Offline, "offline"), (Trouble.BadKey, "bad_key"), (Trouble.NoCredit, "no_credit"), (Trouble.NoKey, "no_key")] {
+        provide { std.sys.MemFs, Fake.Desk(5, t), Site, http.Call.Loopback } {
+            let r = ask(r#"{"names":["Rumi"],"make":99}"#)?
+            assert r.missing == 12 && r.problem == word
+            assert r.clips.filter({ c => c.file != "" }).len() == 4
+            assert r.clips[10].file == "" && r.clips[10].words.len() > 3
+        }
+    }
+}
+test "other websites can't spend the credits" {
+    provide { std.sys.MemFs, Fake.Desk(0, .Offline), Site, http.Call.Loopback } {
+        let body = r#"{"names":["Rumi"],"make":99}"#
+        assert http.call(.Post, "/api/voice", "Origin: http://evil.example\r\n", body).status == 403
+        assert http.call(.Post, "/api/voice", "", body).status == 403
+        assert Asked.count() == 0
+    }
+}
+test "bad names are refused" {
+    provide { std.sys.MemFs, Fake.Desk(0, .Offline), Site, http.Call.Loopback } {
+        for body in [r#"{"names":["[shouting]"],"make":1}"#, r#"{"names":[],"make":1}"#, r#"{"names":["A","B","C"],"make":1}"#, "nonsense"] {
+            assert http.call(.Post, "/api/voice", HOME, body).status == 400
+        }
+        assert Asked.count() == 0
+    }
+}
+test "ElevenLabs answers are understood" {
+    assert trouble(401, "{\"detail\":{\"status\":\"quota_exceeded\"}}") == .Some(.NoCredit)
+    assert trouble(401, "{\"detail\":{\"status\":\"invalid_api_key\"}}") == .Some(.BadKey)
+    assert trouble(402, "") == .Some(.NoCredit)
+    assert trouble(500, "") == .Some(.Offline)
+    assert trouble(200, "") is .None
+}

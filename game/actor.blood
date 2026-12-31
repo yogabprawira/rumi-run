@@ -1,0 +1,45 @@
+/// One character on the stage: which move it is in, and how it slips from one into the next.
+namespace game
+
+pub struct Body {
+    mesh: u64
+    form: model.Model
+    lib: moves.Library
+    idle: u64, jog: u64, jump: u64, dance: u64
+    /// metres a second at which its feet don't slide
+    pace: f32
+}
+pub struct Actor {
+    pub x: f32 = 0.0
+    pub turn: f32 = 0.0
+    priv act: u64 = 9999
+    priv t: f32 = 0.0
+    priv since: f32 = 0.0
+    priv from: Vec<model.Stand> = []
+    priv now: Vec<model.Stand> = []
+}
+
+pub fn Body.of(mesh: u64, move form: model.Model, file: [u8]) -> Option<Body> {
+    let lib = moves.library(file, form) ?? { return .None }
+    let jog = lib.find("Jog_Fwd_Loop")?
+    let long = lib.all[jog].act.seconds.max(0.1)
+    let pace = lib.gone(jog, long * 0.999).length() / long
+    .Some(Body { mesh, idle: lib.find("Idle_Loop")?, jog, jump: lib.find("Jump_Loop")?, dance: lib.find("Dance_Loop")?, pace: pace.max(0.5), form: move form, lib: move lib })
+}
+
+/// Goes `dt` on in `act`, at `rate`, and adds its bones to `skins`.
+pub fn Actor.go(mut a: Actor, b: Body, act: u64, dt: f32, rate: f32, mut skins: Vec<math.Mat4>) {
+    if act != a.act {
+        a.from = a.now.clone()
+        a.act = act
+        a.since = 0.0
+        a.t = 0.0
+    }
+    a.t += dt * rate
+    a.since += dt
+    b.lib.pose(act, a.t, mut a.now)
+    if a.from.len() > 0 && a.since < 0.15 { model.blend(a.from, mut a.now, a.since / 0.15) }
+    let (at, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+    b.form.stand(a.now, mut at, mut skin)
+    for m in skin { skins.push(m) }
+}

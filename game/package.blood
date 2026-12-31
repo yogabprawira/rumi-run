@@ -1,4 +1,4 @@
-/// game: watches the players' bodies, runs the rules and draws the world.
+/// game: joins the players' bodies, the rules and the drawing. Runs in Chrome; web/app.js answers the rumi_ calls.
 Package {
     name: "game"
     deps: [

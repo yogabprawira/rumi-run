@@ -91,7 +91,7 @@ pub layer Singer.ElevenLabs: Singer needs { std.sys.Process, std.sys.Fs, std.sys
         let home = std.sys.Env.var("HOME") ?? ""
         let key = "$home/.config/rumi-run/elevenlabs.key"
         if !(std.sys.Fs.exists(key) ?? false) { fail Trouble.NoKey }
-        let file = "$KEPT/making"
+        let file = "$KEPT/${file_of(text)}.part"
         let cmd = std.sys.command("/usr/bin/curl")
         let body = std.json.encode(Song { text: text.clone(), model_id: MODEL.clone() })
         cmd.args = ["--silent", "--max-time", "40", "--variable", "key@$key", "--expand-header", "xi-api-key: {{key:trim}}", "--header", "Content-Type: application/json",

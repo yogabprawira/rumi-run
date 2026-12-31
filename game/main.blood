@@ -1,53 +1,244 @@
-/// The line-up: everybody from behind and from the side, in one of the moves.
+/// The game itself: menu, standing still, countdown, two minutes of running, dancing.
+/// The camera looks along +Z, so the right of the screen is -X.
 namespace game
 
 extern service Page {
-    fn bodies(@ptr mut out: [f32]) -> () = "rumi_bodies"
+    fn bodies(@ptr mut out: [f32]) -> () = "rumi_bodies"  // 4 bodies of 7: rules.Body
+    fn keys() -> u32 = "rumi_keys"                        // bits 0-3 left right jump run, 4-7 the second player
+    fn setup(@ptr mut out: [f32]) -> () = "rumi_setup"    // see Setup
+    fn event(kind: u32, player: u32) -> () = "rumi_event"
+    fn state(@ptr out: [f32]) -> () = "rumi_state"        // screen, stars, seconds left, check of each player
 }
-fn play() needs { draw.Chip, Page } {
-    let .Some(d) = draw.Draw.open() else { return draw.say("no graphics") }
-    let moves_file = draw.fetch("assets/humanoid.moves") ?? []
-    let models: Vec<model.Model> = []
-    let libs: Vec<moves.Library> = []
-    let ids: Vec<u64> = []
-    for name in ["boy", "girl", "mom", "dad"] {
-        let file = draw.fetch("assets/$name.glb") ?? []
-        let m = model.read(file.view_of()) ?? { return draw.say("$name can't be read") }
-        libs.push(moves.library(moves_file.view_of(), m) ?? { return draw.say("$name: the moves don't fit") })
-        ids.push(d.load(m))
-        models.push(move m)
+
+/// What the page wants: 0 round (0 is the menu), 1 players, 2-3 who, 4-18 and 19-33 colours, 34 by keyboard, 35-37 tuning
+priv const SETUP: u64 = 38
+@derive(Copy, Eq) enum Screen { Menu, Check, Count, Run, Dance }
+
+fn v(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+fn towards(from: f32, to: f32, dt: f32, speed: f32) -> f32 { from + (to - from) * (1.0 - (-dt * speed).exp()) }
+@overflow(wrap)
+fn mix(n: u64) -> u64 {
+    let x = (n ^ (n >> 30)) * 0xBF58476D1CE4E5B9
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EB
+    x ^ (x >> 31)
+}
+/// A number from 0 to 1 that is always the same for the same place.
+fn dice(n: u64, salt: u64) -> f32 { (mix(n * 64 + salt + 7) % 1000).to_f32() / 1000.0 }
+
+struct Props { ground: u64, path: u64, hills: [u64; 2], cloud: u64, trees: [u64; 6], low: [u64; 2], tall: [u64; 2], star: u64, arch: u64 }
+struct Slide { z: f32, player: u8, x: f32 }
+
+fn event_of(e: rules.Event) -> (u32, u32) {
+    match e {
+        .CueJump { player } => (1, player.to_u32()), .CueSide { player } => (2, player.to_u32()), .Jumped { player } => (3, player.to_u32()),
+        .Dodged { player } => (4, player.to_u32()), .Bump { player } => (5, player.to_u32()), .Star { player } => (6, player.to_u32()),
+        .Slow { player } => (7, player.to_u32()), .Paused => (8, 0), .Resumed => (9, 0), .Halfway => (10, 0), .Finished => (11, 0),
     }
-    let world = model.read((draw.fetch("assets/world.glb") ?? []).view_of()) ?? { return draw.say("no world") }
-    let ground = d.load(world, "ground", true)
-    let path = d.load(world, "path", true)
-    let tints: [[math.Vec3; 5]; 4] = [
-        [v(0.45, 0.32, 0.26), v(0.98, 0.83, 0.73), v(0.55, 0.75, 0.95), v(0.42, 0.55, 0.80), v(0.97, 0.98, 1.0)],
-        [v(0.62, 0.43, 0.30), v(0.98, 0.83, 0.73), v(0.98, 0.76, 0.84), v(0.97, 0.98, 1.0), v(0.72, 0.84, 0.98)],
-        [v(0.32, 0.22, 0.20), v(0.95, 0.78, 0.66), v(0.80, 0.78, 0.97), v(0.50, 0.62, 0.84), v(0.97, 0.98, 1.0)],
-        [v(0.28, 0.22, 0.22), v(0.93, 0.75, 0.62), v(0.70, 0.88, 0.86), v(0.40, 0.50, 0.70), v(0.90, 0.93, 0.98)],
-    ]
-    let names = ["Idle_Loop", "Jog_Fwd_Loop", "Jump_Loop", "Dance_Loop"]
-    let seen: [f32; 28] = [0.0; 28]
+}
+
+/// Trees, hills, clouds and rainbows along the way, always the same at the same metre.
+fn scenery(p: Props, gone: f32, t: f32, wide: f32, mut things: Vec<draw.Thing>, mut blobs: Vec<draw.Blob>) {
+    things.push(draw.Thing { mesh: p.ground, at: v(0.0, -0.16, 0.0) })
+    let first = (gone / 5.0).floor().to_u64()
+    for k in first..first + 26 {
+        for side in 0..2u64 {
+            let n = k * 2 + side
+            let z = k.to_f32() * 5.0 + dice(n, 1) * 3.0 - gone - 6.0
+            let x = (wide + 1.5 + dice(n, 2) * dice(n, 5) * 14.0) * (if side == 0 { 1.0 } else { -1.0 })
+            things.push(draw.Thing { mesh: p.trees[mix(n + 991) % 6], at: v(x, -0.16, z), turn: dice(n, 3) * 6.28, scale: 0.8 + dice(n, 4) * 0.5, sway: 0.012 })
+            if z < 22.0 && blobs.len() < 20 { blobs.push(draw.Blob { x, z, wide: 1.3, dark: 0.22 }) }
+        }
+    }
+    let far = (gone / 34.0).floor().to_u64()
+    for k in far..far + 5 {
+        for side in 0..2u64 {
+            let n = k * 2 + side + 5000
+            let s: f32 = if side == 0 { 1.0 } else { -1.0 }
+            things.push(draw.Thing { mesh: p.hills[mix(n) % 2], at: v(s * (wide + 30.0 + dice(n, 1) * 16.0), -0.5, k.to_f32() * 34.0 - gone), scale: 0.9 + dice(n, 2) * 0.5 })
+            let up = 11.0 + dice(n, 4) * 9.0
+            things.push(draw.Thing { mesh: p.cloud, at: v(s * (3.0 + dice(n, 3) * 30.0) + (t * 0.05 + n.to_f32()).sin() * 2.0, up, k.to_f32() * 34.0 - gone + 24.0), scale: 1.6 + dice(n, 5) * 1.8 })
+        }
+    }
+    let arch = (gone / 90.0).floor().to_u64()
+    for k in arch..arch + 2 { things.push(draw.Thing { mesh: p.arch, at: v(0.0, -0.2, k.to_f32() * 90.0 + 57.0 - gone), scale: wide / 2.2 * 1.05 }) }
+}
+
+fn play() needs { draw.Chip, Page } {
+    let .Some(d) = draw.Draw.open() else { return draw.say("Chrome can't draw 3D here. Please update Chrome.") }
+    let file = draw.fetch("assets/humanoid.moves") ?? []
+    let cast: Vec<Body> = []
+    for name in ["boy", "girl", "mom", "dad"] {
+        let form = model.read((draw.fetch("assets/$name.glb") ?? []).view_of()) ?? { return draw.say("$name is missing: run art/make.py") }
+        let mesh = d.load(form)
+        cast.push(Body.of(mesh, move form, file.view_of()) ?? { return draw.say("$name doesn't fit the moves") })
+    }
+    let world = model.read((draw.fetch("assets/world.glb") ?? []).view_of()) ?? { return draw.say("the world is missing: run art/make.py") }
+    let props = Props {
+        ground: d.load(world, "ground", true), path: d.load(world, "path", true), hills: [d.load(world, "hill"), d.load(world, "hill2")], cloud: d.load(world, "cloud"),
+        trees: [d.load(world, "tree"), d.load(world, "tree2"), d.load(world, "tree3"), d.load(world, "pine"), d.load(world, "bush"), d.load(world, "pine")],
+        low: [d.load(world, "puff"), d.load(world, "log")], tall: [d.load(world, "snowman"), d.load(world, "balloon")], star: d.load(world, "star"), arch: d.load(world, "arch"),
+    }
+
+    let screen: Screen = .Menu
+    let (round, since, last): (f32, f32, f32) = (0.0, 0.0, draw.Chip.seconds().to_f32())
+    let game = rules.World.new(1, 1)
+    let trackers = [rules.Tracker.new(), rules.Tracker.new()]
+    let actors = [Actor {}, Actor {}]
+    let slides: Vec<Slide> = []
+    let set: [f32; 38] = [0.0; 38]
+    let raw: [f32; 28] = [0.0; 28]
+    let place: [f32; 2] = [0.667, 0.40]
+    let ready = [false, false]
+    let shown: [f32; 2] = [-2.0, -2.0]
+    let keyed: [i32; 2] = [0, 0]
+    let held: u32 = 0
+    let menu_go: f32 = 0.0
+    let eye = v(0.0, 1.5, -4.0)
+    let to = v(0.0, 0.8, 2.0)
     while true {
         let t = draw.Chip.seconds().to_f32()
-        Page.bodies(mut seen)
-        let which = std.num.min(seen[0].to_u64(), 3)
-        let things: Vec<draw.Thing> = [draw.Thing { mesh: ground }]
-        for i in 0..14 { things.push(draw.Thing { mesh: path, at: v(0.0, 0.0, i.to_f32() * 4.0 - 6.0) }) }
-        let skins: Vec<math.Mat4> = []
-        let blobs: Vec<draw.Blob> = []
-        for i in 0..4 {
-            let now: Vec<model.Stand> = []
-            let (at, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
-            libs[i].pose(libs[i].find(names[which]) ?? 0, if seen[2] > 0.0 { seen[2] } else { t }, mut now)
-            models[i].stand(now, mut at, mut skin)
-            for m in skin { skins.push(m) }
-            let x = 1.8 - i.to_f32() * 1.2
-            things.push(draw.Thing { mesh: ids[i], at: v(x, 0.0, 0.0), turn: seen[1], skin: .Some(i), tints: tints[i] })
-            blobs.push(draw.Blob { x, z: 0.0, wide: 0.45 })
+        let dt = (t - last).max(0.0).min(0.1)
+        last = t
+        since += dt
+        Page.setup(mut set)
+        let players: u64 = if set[1] > 1.5 { 2 } else { 1 }
+        let by_keys = set[34] > 0.5
+        let keys = Page.keys()
+        let pressed = keys & (keys ^ held)
+        held = keys
+        if set[0] != round {
+            round = set[0]
+            since = 0.0
+            if round == 0.0 { screen = .Menu } else {
+                screen = if by_keys { .Count } else { .Check }
+                game = rules.World.new(players.to_u8(), (t * 1000.0).to_u64())
+                trackers = [rules.Tracker.new(), rules.Tracker.new()]
+                // the first player stands left on the screen: right in the camera's picture
+                place = if players == 2 { [0.93, 0.40] } else { [0.667, -9.0] }
+                ready = [false, players == 1]
+                shown = [-2.0, -2.0]
+                keyed = [0, 0]
+                slides.clear()
+                if by_keys { Page.event(12, 0) }
+            }
         }
-        d.frame(draw.Camera { eye: v(0.0, 1.5, -4.0), to: v(0.0, 0.85, 1.0), fov: 0.75 }, t, things.view_of(), skins.view_of(), blobs.view_of())
+
+        // ---------- who is where, and what they want
+        Page.bodies(mut raw)
+        let found: Vec<rules.Body> = []
+        for i in 0..4 { let k = i * 7; found.push(rules.Body { hip_x: raw[k], hip_y: raw[k + 1], shoulder_y: raw[k + 2], knee_l_y: raw[k + 3], knee_r_y: raw[k + 4], ankle_y: raw[k + 5], seen: raw[k + 6] }) }
+        let mine = rules.pair(place, found.view_of(), if screen == .Check { 0.6 } else { 0.35 })
+        let want: [rules.Intent; 2] = [rules.Intent {}, rules.Intent {}]
+        let tune = rules.Tuning { jump: set[35], run: set[36], step: set[37], back: set[37] * 0.64 }
+        for i in 0..players {
+            if mine[i] is .Some(b) { place[i] = b.hip_x }
+            let mask = pressed >> (i * 4).to_u32()
+            if mask & 1 != 0 { keyed[i] = std.num.max(keyed[i] - 1, -1) }
+            if mask & 2 != 0 { keyed[i] = std.num.min(keyed[i] + 1, 1) }
+            let jump = mask & 4 != 0
+            let run: f32 = if (keys >> (i * 4).to_u32()) & 8 != 0 { 1.0 } else { 0.0 }
+            if screen == .Check {
+                let c = trackers[i].check(mine[i], t)
+                shown[i] = match c { .NotSeen => -2.0, .StepBack => -1.0, .Hold { done } => done, .Ready => 1.0 }
+                if c == .Ready { ready[i] = true }
+            } else if by_keys {
+                want[i] = rules.Intent { lane: keyed[i], jump, effort: run }
+            } else if screen != .Menu {
+                let w = trackers[i].step(mine[i], t, tune)
+                // a grown-up may help with the keys
+                want[i] = rules.Intent { jump: w.jump || jump, effort: w.effort.max(run), ..w }
+            }
+        }
+        if screen == .Check {
+            // both have to be still at the same time
+            if ready[0] && ready[1] { screen = .Count; since = 0.0; Page.event(12, 0) }
+            for i in 0..players { if shown[i] < 0.0 { ready[i] = false } }
+        }
+        if screen == .Count && since > 3.6 { screen = .Run; since = 0.0 }
+        if screen == .Run {
+            for i in 0..players { if want[i].jump && game.runner(i).height == 0.0 { Page.event(13, i.to_u32()) } }
+            for e in game.step(dt, want) {
+                let (kind, who) = event_of(e)
+                Page.event(kind, who)
+                if e == .Finished { screen = .Dance; since = 0.0 }
+            }
+        }
+        let number: f32 = match screen { .Menu => 0.0, .Check => 1.0, .Count => 2.0, .Run => 3.0, .Dance => 4.0 }
+        Page.state([number, game.stars().to_f32(), if screen == .Count { 3.6 - since } else { rules.LONG - game.time() }, shown[0], shown[1]])
+
+        // ---------- the picture
+        menu_go += dt * 0.6
+        let gone = if screen == .Menu { menu_go } else { game.gone() }
+        let things: Vec<draw.Thing> = []
+        let blobs: Vec<draw.Blob> = []
+        let skins: Vec<math.Mat4> = []
+        let part: f32 = if players == 2 { 2.45 } else { 0.0 }
+        for i in 0..players {
+            let middle = if i == 0 { part } else { -part }
+            let r = game.runner(i)
+            let b: view Body = cast[std.num.min(set[2 + i].to_u64(), 3)]
+            let speed = game.speed()
+            let (act, rate, x, turn) = match screen {
+                .Menu => (b.idle, 1.0f32, (if players == 2 { -1.15 - i.to_f32() * 0.95 } else { -1.15 }), 3.14 + 0.35 + (t * 0.5).sin() * 0.5),
+                .Dance => (b.dance, 1.0f32, middle * 0.45, 3.14f32),
+                _ => (if r.height > 0.0 { b.jump } else if speed > 0.35 { b.jog } else { b.idle }, if speed > 0.35 && r.height == 0.0 { (speed / b.pace).max(0.7).min(1.7) } else { 1.0f32 }, middle - r.lane.to_f32() * 1.3, 0.0f32),
+            }
+            let jumped_in = actors[i].act == 9999
+            actors[i].x = if jumped_in { x } else { towards(actors[i].x, x, dt, 9.0) }
+            actors[i].turn = if jumped_in { turn } else { towards(actors[i].turn, turn, dt, 5.0) }
+            actors[i].go(b, act, dt, rate, mut skins)
+            let lean = if screen == .Run && r.wobble < 1.2 { (r.wobble * 16.0).sin() * 0.28 * (-r.wobble * 2.6).exp() } else { (actors[i].x - x) * -0.10 }
+            let k = 4 + i * 15
+            let tint: [math.Vec3; 5] = [v(set[k], set[k + 1], set[k + 2]), v(set[k + 3], set[k + 4], set[k + 5]), v(set[k + 6], set[k + 7], set[k + 8]), v(set[k + 9], set[k + 10], set[k + 11]), v(set[k + 12], set[k + 13], set[k + 14])]
+            things.push(draw.Thing { mesh: b.mesh, at: v(actors[i].x, if screen == .Run { r.height } else { 0.0 }, 0.0), turn: actors[i].turn, tilt: lean, skin: .Some(i), tints: tint })
+            blobs.push(draw.Blob { x: actors[i].x, z: 0.0, wide: 0.55 - r.height * 0.15, dark: 0.42 - r.height * 0.15 })
+        }
+        // the path, one for each
+        for i in 0..players {
+            let middle = if screen == .Menu { 0.0 } else if i == 0 { part } else { -part }
+            for k in 0..22 { things.push(draw.Thing { mesh: props.path, at: v(middle, 0.0, k.to_f32() * 4.0 - 8.0 - gone % 4.0) }) }
+        }
+        scenery(props, gone, t, if players == 2 { part + 2.2 } else { 2.2 }, mut things, mut blobs)
+        if screen == .Run || screen == .Count {
+            slides.retain({ s => s.z > gone - 9.0 })
+            for it in game.items() {
+                let middle = if it.player == 0 { part } else { -part }
+                let far = it.z - gone
+                let kind = mix((it.z * 10.0).to_u64()) % 2
+                let hit = it.done && game.runner(it.player.to_u64()).wobble < 1.5 && far > -6.0
+                let size = (if hit { (1.0 + far * 0.9).max(0.0) } else { 1.0f32 }) * ((62.0 - far) / 6.0).max(0.0).min(1.0)
+                let glow = if it.cued && !it.done { 0.16 + 0.14 * (t * 9.0).sin() } else { 0.0f32 }
+                match it.kind {
+                    .Low => {
+                        things.push(draw.Thing { mesh: props.low[kind], at: v(middle, 0.0, far), turn: 3.14, scale: size, glow })
+                        if far < 26.0 && far > -4.0 { for x in [-1.1f32, 0.0, 1.1] { if blobs.len() < 32 { blobs.push(draw.Blob { x: middle + x, z: far, wide: 0.95 * size.max(0.05), dark: 0.26 }) } } }
+                    }
+                    .Tall { lane } => {
+                        let x = middle - lane.to_f32() * 1.3
+                        let at = slides.find_index({ s => s.z == it.z && s.player == it.player })
+                        let now = match at { .Some(i) => { slides[i].x = towards(slides[i].x, x, dt, 7.0); slides[i].x }, .None => { slides.push(Slide { z: it.z, player: it.player, x }); x } }
+                        things.push(draw.Thing { mesh: props.tall[kind], at: v(now, (t * 4.0 + it.z).sin().abs() * 0.05, far), turn: 3.14 + (t * 2.0 + it.z).sin() * 0.12, scale: size, glow })
+                        if far < 26.0 && far > -4.0 && blobs.len() < 32 { blobs.push(draw.Blob { x: now, z: far, wide: 0.75 * size.max(0.05), dark: 0.32 }) }
+                    }
+                    .Star { lane } => if !it.done { things.push(draw.Thing { mesh: props.star, at: v(middle - lane.to_f32() * 1.3, 0.72 + (t * 3.0 + it.z).sin() * 0.07, far), turn: t * 2.6 + it.z, scale: size * 1.05, glow: 0.12 }) }
+                }
+            }
+        }
+        if screen == .Dance {
+            for k in 0..60u64 {
+                let fall = (t * (0.7 + dice(k, 1) * 0.6) + dice(k, 2) * 6.0) % 6.0
+                things.push(draw.Thing { mesh: props.star, at: v((dice(k, 3) - 0.5) * 9.0, 5.0 - fall, dice(k, 4) * 5.0 - 1.0), turn: t * 3.0 + k.to_f32(), scale: 0.35 + dice(k, 5) * 0.4, glow: 0.3 })
+            }
+        }
+        let (e, l) = match screen {
+            .Menu => (v(0.0, 1.35, -3.5), v(0.0, 0.78, 2.0)),
+            .Dance => if players == 2 { (v(0.0, 1.5, -5.6), v(0.0, 0.25, 2.0)) } else { (v(0.0, 1.35, -4.2), v(0.0, 0.15, 2.0)) },
+            _ => if players == 2 { (v(0.0, 3.5, -6.6), v(0.0, 0.7, 5.0)) } else { (v(actors[0].x * 0.55, 2.5, -4.3), v(actors[0].x * 0.35, 0.85, 4.5)) },
+        }
+        let k = 1.0 - (-dt * 3.0).exp()
+        eye = eye.lerp(e, k)
+        to = to.lerp(l, k)
+        d.frame(draw.Camera { eye, to, fov: 0.85 }, t, things.view_of(), skins.view_of(), blobs.view_of())
     }
 }
 @export("start") pub fn start() { provide { draw.Chip, Page } { play() } }
-pub fn v(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }

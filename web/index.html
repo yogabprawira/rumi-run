@@ -1,10 +1,21 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><title>Rumi Run</title>
-<style>html,body{margin:0;height:100%;background:#dcebfb}canvas{position:fixed;inset:0;width:100%;height:100%}</style>
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Rumi Run</title><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css">
 <canvas></canvas>
-<script type="module">
-import { start } from './vendor/bloodlathe/page.mjs';
-import { startCamera, latest, tracking } from './camera.js';
-globalThis.tracking = tracking; globalThis.startCamera = startCamera;
-if (!location.search.includes('nocam')) startCamera(2).catch(e => { globalThis.camfail = String(e) });
-start('game', '/', m => ({ rumi_bodies(at) { m.f32(at, 28).set(globalThis.fake ?? latest()) } }));
-</script></html>
+<main id="menu" class="screen">
+  <h1>Rumi Run</h1>
+  <div id="how" role="group" aria-label="How many are playing"><button data-n="1">Just me</button><button data-n="2">Two together</button></div>
+  <div id="players"></div>
+  <button id="play" class="big">Let's run!</button>
+  <p class="small">Clear the floor. Stand back until the camera can see feet.</p>
+</main>
+<section id="learn" class="screen middle" hidden><h2>Big sister is practicing your name…</h2><progress max="1" value="0"></progress><button id="skip">Start now</button></section>
+<section id="check" class="screen" hidden></section>
+<section id="count" class="screen middle" hidden></section>
+<section id="cues" class="screen" hidden><div></div><div></div></section>
+<header id="top" class="screen" hidden><span id="stars">★ 0</span><i><b id="left"></b></i></header>
+<section id="end" class="screen" hidden><h2 id="hooray"></h2><p id="got"></p><button id="again" class="big">Again!</button><button id="change">Change players</button></section>
+<section id="trouble" class="screen middle" hidden><h2>I can't see you yet.</h2><p>Allow the camera, or play with the keyboard.</p><p class="small" id="why"></p><button id="retry" class="big">Try the camera again</button><button id="keys">Play with the keyboard</button></section>
+<section id="wait" class="screen middle" hidden><h2>I'll wait right here for you.</h2></section>
+<p id="words" aria-live="polite" hidden></p><div id="eye" hidden></div>
+<button id="corner" aria-label="Grown-ups: hold for two seconds">⚙</button>
+<dialog id="grown"><h2>For grown-ups</h2><form method="dialog"></form></dialog>
+<script type="module" src="app.js"></script></html>

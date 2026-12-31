@@ -1,0 +1,7 @@
+/// tunes: writes the music and the sound effects into web/assets. Run once: blood run tunes.main
+Package {
+    name: "tunes"
+    entry: "tunes.main"
+    caps: [.Fs, .Stdio]
+    deps: [Dep { name: "audio", source: .Blood, caps: [] }]
+}

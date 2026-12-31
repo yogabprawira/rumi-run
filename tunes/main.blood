@@ -1,0 +1,73 @@
+/// A sunny little loop in C: plucked strings, soft bells, a round bass and a shaker. And five gentle effects.
+namespace tunes
+
+priv const BPM: f64 = 112.0
+
+/// Eighths, scale steps of C major counted from the C above middle C: 1 is C, 8 the next C, . a rest.
+priv const TUNE: [str; 16] = [
+    "5.3.5.6.", "5...3...", "6.5.3.2.", "3.......",
+    "5.3.5.8.", "6...5...", "4.3.2.4.", "3.......",
+    "6.6.8.6.", "5...3...", "4.4.6.4.", "5.......",
+    "5.3.5.6.", "8...5...", "4.3.2.2.", "1.......",
+]
+priv const CHORDS: [i32; 16] = [1, 5, 6, 3, 4, 1, 4, 5, 6, 3, 4, 5, 1, 6, 4, 1]
+
+pub fn music() -> audio.Buffer {
+    let groove = audio.Groove.straight(BPM).with_humanize_ms(3.0)
+    let grid = groove.grid
+    let key = audio.Key.major(0)
+    let sc = audio.Score.new(groove, key, grid.bars_ns(18))
+    sc.sidechain_pump_db(0.0)
+    sc.master_target(-20.0, -3.0)
+    let shaker = audio.Rack.braun_kit().bright(0.35).room(0.3)
+    sc.drums(shaker, .ClosedHat, 1, 16, "x.x.x.x.x.x.x.x.", "2.3.2.4.2.3.2.4.")
+    sc.drums(shaker, .Rim, 1, 16, "....x.......x...", "....3.......3...")
+    for bar in 0..16u64 {
+        let one = bar.to_u32() + 1
+        let chord = CHORDS[bar]
+        // a round bass on one and three
+        for (step, degree) in [(0u32, chord), (6u32, chord), (8u32, chord + 4)] {
+            sc.string_pluck(audio.PluckSpec { vel: 0.62, ..audio.PluckSpec.upright_bass(grid.bar_step_ns(one, step), key.degree_midi(degree, 2).to_f32(), 0.62) })
+        }
+        // rolling strings
+        for (i, up) in [(0u32, 0i32), (1u32, 2), (2u32, 4), (3u32, 7), (4u32, 4), (5u32, 2), (6u32, 4), (7u32, 2)] {
+            let vel: f32 = if i == 0 { 0.42 } else { 0.30 }
+            sc.string_pluck(audio.PluckSpec { pan: if i % 2 == 0 { -0.35 } else { 0.35 }, room: 0.4, ..audio.PluckSpec.nylon_guitar(grid.bar_step_ns(one, i * 2), key.degree_midi(chord + up, 4).to_f32(), vel) })
+        }
+        // the tune, on small wooden bars and glass
+        for i in 0..8u64 {
+            let c = TUNE[bar].byte(i)
+            if c == '.' { continue }
+            let midi = key.degree_midi((c - '0').to_i32(), 5).to_f32()
+            let at = grid.bar_step_ns(one, i.to_u32() * 2)
+            sc.modal_hit(audio.ModalSpec { at_ns: at, midi, vel: 0.62, material: .Wood, bright: 0.45, room: 0.35 })
+            sc.modal_hit(audio.ModalSpec { at_ns: at, midi: midi + 12.0, vel: 0.20, pan: 0.2, material: .Glass, bright: 0.35, room: 0.5 })
+        }
+    }
+    sc.bounce_loop(audio.KitBank.empty(), audio.LoopSpec.bars(grid, 16, 2))
+}
+
+/// Notes one after the other: how many milliseconds in, which note, how loud.
+priv fn little(ms: f64, notes: Vec<(f64, f32, f32)>, material: audio.ModalMaterial, loud: f32) -> audio.Buffer {
+    let sc = audio.Score.new(audio.Groove.straight(120.0), audio.Key.major(0), audio.ms_to_ns(ms))
+    sc.sidechain_pump_db(0.0)
+    sc.master_target(loud, -4.0)
+    for (at, midi, vel) in notes { sc.modal_hit(audio.ModalSpec { at_ns: audio.ms_to_ns(at), midi, vel, material, bright: 0.4, room: 0.4 }) }
+    sc.bounce(audio.KitBank.empty())
+}
+pub fn effects() -> Vec<(str, audio.Buffer)> {
+    [
+        ("jump", little(700.0, [(0.0, 72.0, 0.5), (70.0, 76.0, 0.5), (140.0, 79.0, 0.6), (210.0, 84.0, 0.6)], .Wood, -22.0)),
+        ("star", little(900.0, [(0.0, 88.0, 0.5), (80.0, 95.0, 0.5)], .Glass, -24.0)),
+        ("bump", little(600.0, [(0.0, 55.0, 0.6), (110.0, 51.0, 0.5)], .Wood, -22.0)),
+        ("tick", little(500.0, [(0.0, 79.0, 0.6)], .Wood, -22.0)),
+        ("finish", little(2600.0, [(0.0, 72.0, 0.6), (140.0, 76.0, 0.6), (280.0, 79.0, 0.6), (420.0, 84.0, 0.7), (700.0, 79.0, 0.5), (840.0, 84.0, 0.8), (850.0, 88.0, 0.5), (860.0, 91.0, 0.5)], .Glass, -20.0)),
+    ]
+}
+
+pub fn main() fails { std.sys.IoError, audio.Error } {
+    provide { std.sys.Host } {
+        std.sys.Fs.write("web/assets/music.wav", audio.encode_wav_i16(music())?)?
+        for (name, b) in effects() { std.sys.Fs.write("web/assets/$name.wav", audio.encode_wav_i16(b)?)? }
+    }
+}

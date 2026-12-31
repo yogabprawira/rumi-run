@@ -1,0 +1,35 @@
+namespace tunes
+
+priv fn peak(b: audio.Buffer) -> f32 {
+    let top: f32 = 0.0
+    for x in b.samples { top = top.max(x.abs()) }
+    top
+}
+test "the music is sixteen bars and goes round without a click" {
+    let b = music()
+    let seconds = b.frames().to_f32() / b.sample_rate.to_f32()
+    assert (seconds - 34.286).abs() < 0.1
+    assert b.all_finite()
+    assert b.seam_delta() < 0.02
+    let top = peak(b)
+    assert top > 0.1 && top < 0.9
+}
+test "the music never falls silent" {
+    let b = music()
+    let bar = b.samples.len() / 16
+    for i in 0..16 {
+        let sum: f32 = 0.0
+        for k in (i * bar)..((i + 1) * bar) { sum += b.samples[k] * b.samples[k] }
+        assert (sum / bar.to_f32()).sqrt() > 0.01
+    }
+}
+test "effects are short and gentle" {
+    for (name, b) in effects() {
+        assert name.len() > 0
+        let seconds = b.frames().to_f32() / b.sample_rate.to_f32()
+        assert seconds > 0.2 && seconds < 3.0
+        let top = peak(b)
+        assert top > 0.05 && top < 0.8
+    }
+    assert effects().len() == 5
+}

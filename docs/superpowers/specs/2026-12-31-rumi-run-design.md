@@ -39,6 +39,7 @@ Copied in at that commit with its licences, because the project is days old and 
 - Its browser bridge to WebGPU (stage/engine/web). Its own drawing engine is only published compiled, so our soft pastel drawing code is written in Blood.
 - Not used: its picture-to-character maker. It needs an outside image maker and gives one fixed look per character; we need swappable hair, skin and outfit colors. Characters are made in Blender on the same skeleton.
 - First build step is a small proof: one character jogging in Chrome at 60 frames a second on this M1 with body tracking on. If it fails, three.js draws instead and the rest stays the same.
+  **Measured 2026-12-31 on the M1, filmed stand-in, 2160x1167:** 99.9% of frames within 20 ms, 60 frames a second, 27 body readings a second. Passed; three.js isn't used.
 
 ## What he sees
 Name and character screen -> stand-still check -> 3-2-1 -> run -> dance and stars -> play again.

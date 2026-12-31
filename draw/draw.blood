@@ -69,11 +69,12 @@ pub fn Draw.open() -> Option<Draw> needs { Chip } {
     .Some(Draw { way, sky, done, of_thing, of_done, smooth_: Chip.sampler(0), frame, bones, all, many: 0, flat: 0, deep: 0, last: 0, size: (0, 0), meshes: [] })
 }
 
-/// Hands a model to the chip. Answers with its number, for `Thing.mesh`. `ground`: shadows fall on it.
-pub fn Draw.load(mut d: Draw, m: model.Model, ground: bool = false) -> u64 needs { Chip } {
+/// Hands a model to the chip, or only the parts called `only`. Answers with its number, for `Thing.mesh`. `ground`: shadows fall on it.
+pub fn Draw.load(mut d: Draw, m: model.Model, only: str = "", ground: bool = false) -> u64 needs { Chip } {
     let things = Chip.buffer((MOST * THING_BYTES).to_u32(), 8)
     let pieces: Vec<Piece> = []
     for p in m.parts {
+        if only.len() > 0 && p.name != only { continue }
         let points = Chip.buffer(p.points.len().to_u32(), 1)
         Chip.fill(points, 0, p.points.view_of())
         let order = Chip.buffer(p.order.len().to_u32(), 2)

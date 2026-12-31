@@ -6,5 +6,5 @@ import { start } from './vendor/bloodlathe/page.mjs';
 import { startCamera, latest, tracking } from './camera.js';
 globalThis.tracking = tracking; globalThis.startCamera = startCamera;
 if (!location.search.includes('nocam')) startCamera(2).catch(e => { globalThis.camfail = String(e) });
-start('game', '/', m => ({ rumi_bodies(at) { m.f32(at, 28).set(latest()) } }));
+start('game', '/', m => ({ rumi_bodies(at) { m.f32(at, 28).set(globalThis.fake ?? latest()) } }));
 </script></html>

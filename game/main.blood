@@ -1,33 +1,53 @@
-/// The proof: one body jogging while the camera watches.
+/// The line-up: everybody from behind and from the side, in one of the moves.
 namespace game
 
 extern service Page {
     fn bodies(@ptr mut out: [f32]) -> () = "rumi_bodies"
 }
-
 fn play() needs { draw.Chip, Page } {
     let .Some(d) = draw.Draw.open() else { return draw.say("no graphics") }
-    let file = draw.fetch("assets/mannequin.glb") ?? []
-    let body = model.read(file.view_of()) ?? { return draw.say("the body can't be read") }
     let moves_file = draw.fetch("assets/humanoid.moves") ?? []
-    let lib = moves.library(moves_file.view_of(), body) ?? { return draw.say("the moves can't be read") }
-    let jog = lib.find("Jog_Fwd_Loop") ?? 0
-    let me = d.load(body)
-    let now: Vec<model.Stand> = []
-    let at: Vec<math.Mat4> = []
-    let skin: Vec<math.Mat4> = []
+    let models: Vec<model.Model> = []
+    let libs: Vec<moves.Library> = []
+    let ids: Vec<u64> = []
+    for name in ["boy", "girl", "mom", "dad"] {
+        let file = draw.fetch("assets/$name.glb") ?? []
+        let m = model.read(file.view_of()) ?? { return draw.say("$name can't be read") }
+        libs.push(moves.library(moves_file.view_of(), m) ?? { return draw.say("$name: the moves don't fit") })
+        ids.push(d.load(m))
+        models.push(move m)
+    }
+    let world = model.read((draw.fetch("assets/world.glb") ?? []).view_of()) ?? { return draw.say("no world") }
+    let ground = d.load(world, "ground", true)
+    let path = d.load(world, "path", true)
+    let tints: [[math.Vec3; 5]; 4] = [
+        [v(0.45, 0.32, 0.26), v(0.98, 0.83, 0.73), v(0.55, 0.75, 0.95), v(0.42, 0.55, 0.80), v(0.97, 0.98, 1.0)],
+        [v(0.62, 0.43, 0.30), v(0.98, 0.83, 0.73), v(0.98, 0.76, 0.84), v(0.97, 0.98, 1.0), v(0.72, 0.84, 0.98)],
+        [v(0.32, 0.22, 0.20), v(0.95, 0.78, 0.66), v(0.80, 0.78, 0.97), v(0.50, 0.62, 0.84), v(0.97, 0.98, 1.0)],
+        [v(0.28, 0.22, 0.22), v(0.93, 0.75, 0.62), v(0.70, 0.88, 0.86), v(0.40, 0.50, 0.70), v(0.90, 0.93, 0.98)],
+    ]
+    let names = ["Idle_Loop", "Jog_Fwd_Loop", "Jump_Loop", "Dance_Loop"]
     let seen: [f32; 28] = [0.0; 28]
     while true {
         let t = draw.Chip.seconds().to_f32()
         Page.bodies(mut seen)
-        lib.pose(jog, t, mut now)
-        body.stand(now, mut at, mut skin)
-        let tint = math.Vec3.new(0.62, 0.78, 0.95)
-        let side = if seen[6] > 0.5 { (0.5 - seen[0] / 1.333) * -3.0 } else { 0.0 }
-        d.frame(draw.Camera { eye: math.Vec3.new(0.0, 2.4, -4.2), to: math.Vec3.new(0.0, 1.0, 3.0) }, t,
-            [draw.Thing { mesh: me, at: math.Vec3.new(side, 0.0, 0.0), skin: .Some(0), tints: [tint, tint, tint, tint, tint] }],
-            skin.view_of(), [draw.Blob { x: side, z: 0.0, wide: 0.6 }])
+        let which = std.num.min(seen[0].to_u64(), 3)
+        let things: Vec<draw.Thing> = [draw.Thing { mesh: ground }]
+        for i in 0..14 { things.push(draw.Thing { mesh: path, at: v(0.0, 0.0, i.to_f32() * 4.0 - 6.0) }) }
+        let skins: Vec<math.Mat4> = []
+        let blobs: Vec<draw.Blob> = []
+        for i in 0..4 {
+            let now: Vec<model.Stand> = []
+            let (at, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+            libs[i].pose(libs[i].find(names[which]) ?? 0, if seen[2] > 0.0 { seen[2] } else { t }, mut now)
+            models[i].stand(now, mut at, mut skin)
+            for m in skin { skins.push(m) }
+            let x = 1.8 - i.to_f32() * 1.2
+            things.push(draw.Thing { mesh: ids[i], at: v(x, 0.0, 0.0), turn: seen[1], skin: .Some(i), tints: tints[i] })
+            blobs.push(draw.Blob { x, z: 0.0, wide: 0.45 })
+        }
+        d.frame(draw.Camera { eye: v(0.0, 1.5, -4.0), to: v(0.0, 0.85, 1.0), fov: 0.75 }, t, things.view_of(), skins.view_of(), blobs.view_of())
     }
 }
-
 @export("start") pub fn start() { provide { draw.Chip, Page } { play() } }
+pub fn v(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }

@@ -12,7 +12,7 @@ struct Part { lies: mat4x4f, colour: vec4f, more: vec4f } // more: which tint or
 
 struct Seen { @builtin(position) at: vec4f, @location(0) world: vec3f, @location(1) n: vec3f, @location(2) colour: vec3f, @location(3) more: vec4f, @location(4) flat_at: vec3f }
 
-const CURVE = 0.0016; // the world rolls away over the horizon
+const CURVE = 0.0008; // the world rolls away over the horizon
 
 @vertex fn vs(@builtin(instance_index) i: u32, @location(0) p: vec3f, @location(1) n: vec3f, @location(2) b: vec4u, @location(3) w: vec4f) -> Seen {
   let t = things[i];
@@ -38,9 +38,9 @@ const CURVE = 0.0016; // the world rolls away over the horizon
 
 fn sky(d: vec3f) -> vec3f {
   let h = clamp(d.y * 1.6 + 0.08, 0.0, 1.0);
-  var c = mix(vec3f(0.955, 0.972, 1.0), vec3f(0.60, 0.79, 0.965), pow(h, 0.75));
+  var c = mix(vec3f(0.885, 0.935, 0.985), vec3f(0.56, 0.76, 0.945), pow(h, 0.75));
   let s = max(dot(d, normalize(vec3f(-0.35, 0.34, 1.0))), 0.0);
-  return c + vec3f(1.0, 0.93, 0.86) * (pow(s, 24.0) * 0.16 + pow(s, 420.0) * 0.55);
+  return c + vec3f(1.0, 0.93, 0.86) * (pow(s, 24.0) * 0.10 + pow(s, 420.0) * 0.35);
 }
 
 @fragment fn fs(s: Seen) -> @location(0) vec4f {
@@ -55,15 +55,15 @@ fn sky(d: vec3f) -> vec3f {
   }
   let light = smoothstep(-0.35, 0.85, dot(n, sun));
   let cool = c * vec3f(0.70, 0.76, 0.93);
-  c = mix(cool, c * vec3f(1.03, 1.01, 0.99), light);
+  c = mix(cool, c * vec3f(1.0, 0.985, 0.965), light);
   c = mix(c * vec3f(0.60, 0.70, 0.90), c, shade);
-  c += vec3f(0.90, 0.95, 1.0) * (0.05 + 0.05 * n.y);
+  c += vec3f(0.90, 0.95, 1.0) * (0.015 + 0.02 * n.y);
   let rim = pow(1.0 - max(dot(n, eye), 0.0), 3.0) * (1.0 - s.more.z);
-  c += vec3f(0.85, 0.93, 1.0) * rim * 0.30;
+  c += vec3f(0.85, 0.93, 1.0) * rim * 0.20;
   c += s.more.w * pow(max(dot(n, normalize(sun + eye)), 0.0), 40.0) * 0.35;
   c = mix(c, vec3f(1.0, 0.97, 0.80), s.more.x);
   let away = length(s.world - f.eye.xyz);
-  let fog = 1.0 - exp(-pow(away * 0.0135, 2.0));
+  let fog = 1.0 - exp(-pow(away * 0.0150, 2.0));
   return vec4f(mix(c, sky(-eye), fog), 1.0);
 }
 

@@ -1,0 +1,8 @@
+/// server: serves the game to this laptop only, and makes the big-sister voice clips.
+Package {
+    name: "server"
+    entry: "server.main"
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

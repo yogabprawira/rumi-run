@@ -1,0 +1,5 @@
+/// game: watches the players' bodies, runs the rules and draws the world.
+Package {
+    name: "game"
+    deps: [Dep { name: "math", source: .Blood }]
+}

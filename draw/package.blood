@@ -1,0 +1,8 @@
+/// draw: soft pastel 3D drawing over WebGPU.
+Package {
+    name: "draw"
+    deps: [
+        Dep { name: "math", source: .Blood }
+        Dep { name: "model", caps: [.Fs] }
+    ]
+}

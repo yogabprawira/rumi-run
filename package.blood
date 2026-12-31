@@ -1,5 +1,0 @@
-Package {
-    name: "rumi_run"
-    version: "0.1.0"
-    entry: "rumi_run.main"
-}

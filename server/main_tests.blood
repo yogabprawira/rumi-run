@@ -1,0 +1,28 @@
+namespace server
+
+priv fn put(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, std.bytes.of_str("x"))?
+}
+
+test "files come with the types Chrome insists on" {
+    provide { std.sys.MemFs, Site, http.Call.Loopback } {
+        std.sys.Fs.make_dir_all("web")?
+        put("web/index.html")?
+        put("web/a.wasm")?
+        put("web/a.mjs")?
+        assert http.call(.Get, "/").status == 200
+        assert http.call(.Get, "/a.wasm").header("content-type") == .Some("application/wasm")
+        let js = http.call(.Get, "/a.mjs").header("content-type") ?? ""
+        assert js.starts_with("text/javascript")
+    }
+}
+
+test "nothing outside web is served" {
+    provide { std.sys.MemFs, Site, http.Call.Loopback } {
+        std.sys.Fs.make_dir_all("web")?
+        put("secret")?
+        assert http.call(.Get, "/../secret").status != 200
+        assert http.call(.Get, "/%2e%2e/secret").status != 200
+        assert http.call(.Get, "/missing.js").status == 404
+    }
+}

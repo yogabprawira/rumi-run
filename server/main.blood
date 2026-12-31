@@ -1,0 +1,28 @@
+/// Serves web/ to this laptop. http.serve listens on 127.0.0.1 only.
+namespace server
+
+pub const PORT: u16 = 8080
+
+pub layer Site: http.App needs { std.sys.Fs } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 0)?
+        b.add(.Get, "/*path", 1)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let path: str = std.bytes.to_str(req.path()) ?? "/"
+        http.serve_file(
+            std.path.OsPath.from_str("web"),
+            path,
+            req,
+            http.FileOptions { cache_control: .Some("no-cache"), max_buffered_bytes: 67_108_864 },
+        )
+    }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, Site } {
+        std.sys.Stdio.eprintln("Rumi Run is ready: http://localhost:$PORT/")
+        http.serve(PORT)?
+    }
+}

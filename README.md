@@ -2,7 +2,13 @@
 
 Run on the spot, jump and step to the side in front of the laptop: the child on the TV does the same.
 
-**Play** (after the one-time setup below)
+**Just play:** get the file for your computer from [Releases](https://github.com/yogabprawira/rumi-run/releases/latest) and unpack it. You need a webcam and a current Google Chrome, nothing else. Then open the file in the table.
+
+- **Mac** (Apple chip, macOS 15 or newer): the first time, macOS refuses. Click Done, then System Settings, Privacy & Security, Open Anyway.
+- **Windows**: unpack the whole zip first. If "Windows protected your PC" appears: More info, Run anyway.
+- **Linux**: 64-bit, Ubuntu 24.04, Debian 13 or newer.
+
+**Play** (the download, or this folder after the one-time setup below)
 
 | | |
 |---|---|
@@ -20,7 +26,7 @@ It starts the game on this computer and opens Chrome at http://localhost:8080. A
 
 **Her voice** comes from ElevenLabs, once for each new name (about 15 seconds, about 600 letters of credit; two names cost about 900). After that it is on this laptop and needs no internet. The key is only ever sent to ElevenLabs. The camera's picture never leaves Chrome.
 
-## Setup, once for each computer
+## Setup, once for each computer (not for the download)
 
 Made and tested on a Mac with an M1. **Linux and Windows have not been tried yet**; Blood itself calls its Windows version experimental.
 
@@ -96,6 +102,8 @@ mkdir -Force "$HOME\.config\rumi-run"; notepad "$HOME\.config\rumi-run\elevenlab
 
 - `./build.sh` after a change in `rules`, `game` or `draw` (on Windows in Git Bash)
 - `blood check && blood test`
+- `./release.sh` packs the game for computers like this one into `dist/`; run it once on a Mac, on Linux and on Windows (in Git Bash)
+- `gh release create v1.0.0 dist/rumi-run-*` puts it on GitHub; from the other computers, `gh release upload v1.0.0 dist/rumi-run-*` adds theirs
 - `blender -b -P art/make.py` after a change of the characters, then `node art/check.mjs`
 - `blood run tunes.main` after a change of the music
 - http://localhost:8080/?film (or `?film=two`) plays with a filmed stand-in instead of the camera

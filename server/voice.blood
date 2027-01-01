@@ -3,7 +3,7 @@ namespace server
 
 @derive(Copy, Eq, Show)
 pub enum Trouble { NoKey, BadKey, NoCredit, Offline }
-pub service Singer { fn sing(text: str) -> Vec<u8> fails { Trouble } }
+pub shareable service Singer { fn sing(text: str) -> Vec<u8> fails { Trouble } }
 /// Nobody sings: for tests that are about something else.
 pub layer Mute: Singer { fn sing(_text: str) -> Vec<u8> fails { Trouble } { fail Trouble.NoKey } }
 
@@ -89,15 +89,14 @@ priv fn Trouble.word(t: Trouble) -> str {
 }
 
 /// The real one. curl reads the key out of its file itself: it is in no argument, no log and not in this program.
-pub layer Singer.ElevenLabs: Singer needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub layer Singer.ElevenLabs(home: str): Singer needs { std.sys.Process, std.sys.Fs } {
     fn sing(text: str) -> Vec<u8> fails { Trouble } {
-        let home = std.sys.Env.var("HOME") ?? ""
         let key = "$home/.config/rumi-run/elevenlabs.key"
         if !(std.sys.Fs.exists(key) ?? false) { fail Trouble.NoKey }
         let file = "$KEPT/${file_of(text)}.part"
         let cmd = std.sys.command("/usr/bin/curl")
         let body = std.json.encode(Song { text: text.clone(), model_id: MODEL.clone() })
-        cmd.args = ["--silent", "--max-time", "40", "--variable", "key@$key", "--expand-header", "xi-api-key: {{key:trim}}", "--header", "Content-Type: application/json",
+        cmd.args = ["--silent", "--connect-timeout", "5", "--max-time", "40", "--variable", "key@$key", "--expand-header", "xi-api-key: {{key:trim}}", "--header", "Content-Type: application/json",
             "--data-raw", move body, "--output", file.clone(), "--write-out", "%{http_code}", "https://api.elevenlabs.io/v1/text-to-speech/$VOICE?output_format=mp3_44100_128"]
         let said = std.sys.Process.run_status(cmd) ?? fail Trouble.Offline
         let got = std.sys.Fs.read(file) ?? fail Trouble.Offline
@@ -118,15 +117,16 @@ priv fn file_of(text: str) -> str {
     "$name.mp3"
 }
 
+priv const UNSAVED: str = "unsaved"
 /// Every line for these names, making up to `make` that aren't there yet. Stops at the first trouble; what is made is kept.
-pub fn clips(names: Vec<str>, make: u64) -> Clips needs { Singer, std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.make_dir_all(KEPT)?
+pub fn clips(names: Vec<str>, make: u64) -> Clips needs { Singer, std.sys.Fs } {
     let out = Clips { clips: [], missing: 0, problem: "" }
     let left = make
+    if (try std.sys.Fs.make_dir_all(KEPT)) is .Err(_) { out.problem = UNSAVED.clone(); left = 0 }
     for l in lines(names) {
         let name = file_of(l.text)
         let at = "$KEPT/$name"
-        let here = std.sys.Fs.exists(at)?
+        let here = std.sys.Fs.exists(at) ?? false
         if !here && left > 0 {
             left -= 1
             try {
@@ -139,7 +139,7 @@ pub fn clips(names: Vec<str>, make: u64) -> Clips needs { Singer, std.sys.Fs } f
                 Trouble.BadKey => { out.problem = Trouble.BadKey.word(); left = 0 }
                 Trouble.NoCredit => { out.problem = Trouble.NoCredit.word(); left = 0 }
                 Trouble.Offline => { out.problem = Trouble.Offline.word(); left = 0 }
-                std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+                std.sys.IoError { .. } => { out.problem = UNSAVED.clone(); left = 0 }
             }
         }
         if !here { out.missing += 1 }
@@ -148,14 +148,13 @@ pub fn clips(names: Vec<str>, make: u64) -> Clips needs { Singer, std.sys.Fs } f
     out
 }
 
-/// POST /api/voice. Only our own page may ask, so that no other website can spend the credits.
-pub fn answer(req: http.Request) -> http.Response needs { Singer, std.sys.Fs } {
+/// POST /api/voice only looks, POST /api/voice/make also makes. Only our own page may ask, so that no other website can spend the credits.
+pub fn answer(req: http.Request, may_make: bool) -> http.Response needs { Singer, std.sys.Fs } {
     let from = req.header("origin") ?? ""
     if from != "http://localhost:$PORT" && from != "http://127.0.0.1:$PORT" { return http.Response.text(403, "only the game may ask") }
     let wish = std.json.decode<Wish>(std.text.from_utf8_slice(req.body_bytes()) ?? "") ?? { return http.Response.text(400, "not understood") }
     let names: Vec<str> = []
     for n in wish.names { names.push(clean_name(n) ?? { return http.Response.text(400, "that isn't a name") }) }
     if names.len() == 0 || names.len() > 2 { return http.Response.text(400, "one name or two") }
-    let all = clips(names, wish.make) ?? { return http.Response.text(500, "the clips can't be saved") }
-    http.Response.json(200, all)
+    http.Response.json(200, clips(names, if may_make { wish.make } else { 0 }))
 }

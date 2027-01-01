@@ -16,7 +16,8 @@ export async function effect(name) { if (ctx) { const b = await get(`assets/${na
 export function useClips(all) { clips = all; for (const c of all) if (c.file) get(c.file) }
 
 const showing = document.querySelector('#words');
-const hush = () => { const was = now; now = null; if (was) { was.sound?.stop(); clearTimeout(was.timer); showing.hidden = true } };
+/// Stops her in the middle of a line.
+export const hush = () => { const was = now; now = null; if (was) { was.sound?.stop(); clearTimeout(was.timer); showing.hidden = true; setLoud() } };
 /// Says a line for `cue`. What is urgent interrupts; praise waits for nobody and is dropped when she is already talking.
 export async function say(cue, player = -1, urgent = false) {
   if (now && !urgent) return;

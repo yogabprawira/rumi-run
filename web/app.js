@@ -1,7 +1,7 @@
 // The page around the game: who plays, the check, the cues, the end, the panel for grown-ups. The game itself is game/main.blood.
 import { start } from './vendor/bloodlathe/page.mjs';
 import { startCamera, stopCamera, latest, cameras, video, tracking } from './camera.js';
-import { openSound, setLoud, effect, say, useClips, loud } from './sound.js';
+import { openSound, setLoud, effect, say, hush, useClips, loud } from './sound.js';
 const $ = s => document.querySelector(s), make = (tag, o = {}, ...kids) => { const x = Object.assign(document.createElement(tag), o); x.append(...kids); return x };
 const film = new URLSearchParams(location.search).has('film');
 
@@ -33,13 +33,13 @@ const show = (...ids) => { $('#cues').lastElementChild.hidden = mem.n < 2; docum
 let round = 0, rounds = 0, byKeys = false, lesson = 0, screen = 0, busy = false;
 const names = () => mem.players.slice(0, mem.n).map(p => p.name.trim());
 const named = n => n && [...n].length <= 20 && /^[\p{L}\p{M}' ’-]+$/u.test(n) && /\p{L}/u.test(n);
-const why = { no_key: 'No voice key yet, so her words are written on the screen.', bad_key: "ElevenLabs doesn't take the voice key. Her words are written on the screen.", no_credit: 'The ElevenLabs credit is used up. New words are written on the screen.', offline: "ElevenLabs can't be reached. New words are written on the screen." };
-const ask = (who, make) => fetch('/api/voice', { method: 'POST', body: JSON.stringify({ names: who, make }) }).then(async r => { if (!r.ok) throw Error(await r.text()); return r.json() });
+const why = { no_key: 'No voice key yet, so her words are written on the screen.', bad_key: "ElevenLabs doesn't take the voice key. Her words are written on the screen.", no_credit: 'The ElevenLabs credit is used up. New words are written on the screen.', offline: "ElevenLabs can't be reached. New words are written on the screen.", unsaved: "New clips can't be saved on this laptop. Her words are written on the screen.", server: "The game's own server doesn't answer. Close its window and open play.command again." };
+const ask = (who, make) => fetch(make ? '/api/voice/make' : '/api/voice', { method: 'POST', body: JSON.stringify({ names: who, make }) }).then(async r => { if (!r.ok) throw Error(await r.text()); return r.json() });
 async function learn() { // the clips for these names; new ones are made one after the other
   // for these names and no others, until the players change
   const who = names(), mine = ++lesson; let all = await ask(who, 0); useClips(all.clips); const first = all.missing; if (!first) return;
   show('learn'); const bar = $('#learn progress'); bar.value = 0;
-  const making = (async () => { while (all.missing && !all.problem && mine == lesson) { all = await ask(who, 1); if (mine != lesson) return; useClips(all.clips); bar.value = 1 - all.missing / first } })().catch(() => { all.problem = 'offline' });
+  const making = (async () => { while (all.missing && !all.problem && mine == lesson) { all = await ask(who, 1); if (mine != lesson) return; useClips(all.clips); bar.value = 1 - all.missing / first } })().catch(() => { all.problem = 'server' });
   await Promise.race([making, new Promise(r => { $('#skip').onclick = r })]); // when skipped the rest is made while they play
   if (all.problem) note(why[all.problem]);
 }
@@ -49,14 +49,14 @@ async function play() {
   const bad = names().findIndex(n => !named(n)); if (bad >= 0) { const c = $('#players').children[bad]; c.querySelector('.wrong').hidden = false; c.querySelector('input').focus(); return }
   busy = true; openSound(); if (!film) document.documentElement.requestFullscreen?.().catch(() => { });
   const camera = byKeys ? null : startCamera(mem.n, mem.camera || undefined).then(() => null, e => e);
-  await learn().catch(() => note(why.offline));
+  await learn().catch(() => note(why.server));
   if (!byKeys) { show('wait'); $('#wait h2').textContent = 'Waking up the camera…'; const bad = await camera; if (bad) { busy = false; return trouble(bad) } $('#eye').replaceChildren(video); $('#eye').hidden = false; video.play() }
   busy = false; go();
 }
 const go = () => { round = ++rounds; if (!byKeys) say('ready', -1, true) };
 function trouble(e) { if (e.name == 'AbortError') return; round = 0; stopCamera(); $('#eye').hidden = true; $('#why').textContent = { NotAllowedError: 'Chrome is not allowed to use the camera: click the icon left of the address, then allow the camera.', NotFoundError: 'No camera is connected.', NotReadableError: 'Another app is using the camera.' }[e.name] ?? (e.message || e.name || String(e)); show('trouble') }
 $('#play').onclick = () => { byKeys = false; play() }; $('#retry').onclick = $('#play').onclick; $('#keys').onclick = () => { byKeys = true; play().then(() => note('Arrows and Space, hold W to run. Second player: J, L and I, hold K to run.')) };
-$('#again').onclick = go; const home = () => { round = 0; lesson++; byKeys = false; stopCamera(); $('#eye').hidden = true; say('', -1); show('menu') }; $('#change').onclick = home;
+$('#again').onclick = go; const home = () => { round = 0; lesson++; byKeys = false; stopCamera(); $('#eye').hidden = true; told = []; hush(); show('menu') }; $('#change').onclick = home;
 
 // ---------- keys: left right jump run, for each player. A short tap counts, even one between two pictures
 const KEYS = { ArrowLeft: 1, ArrowRight: 2, ArrowUp: 4, Space: 4, KeyW: 8, KeyJ: 16, KeyL: 32, KeyI: 64, KeyK: 128 }; let held = 0, tapped = 0;
@@ -74,7 +74,7 @@ const cue = (i, kind) => { const d = $('#cues').children[i]; d.className = kind;
 // Both players often get the same cue in the same picture, but she has one voice: they take turns to be called by name
 let told = [], turn = 1; const tell = (cue, i, urgent = false) => { if (!told.length) setTimeout(() => {
   const all = told.some(t => t.urgent) ? told.filter(t => t.urgent) : told; told = [];
-  const one = all.length > 1 ? all.find(t => t.i != turn) ?? all[0] : all[0]; if (all.length > 1) turn = one.i; say(one.cue, one.i, one.urgent) }); told.push({ cue, i, urgent }) };
+  if (!all.length) return; const one = all.length > 1 ? all.find(t => t.i != turn) ?? all[0] : all[0]; if (all.length > 1) turn = one.i; say(one.cue, one.i, one.urgent) }); told.push({ cue, i, urgent }) };
 let count = 0, tick = 0, lastStars = -1; const events = globalThis.events = []; // the last things that happened, for looking into trouble
 function event(kind, i) {
   events.push([+(performance.now() / 1000).toFixed(2), kind, i, +video.currentTime.toFixed(2)]); if (events.length > 200) events.shift();

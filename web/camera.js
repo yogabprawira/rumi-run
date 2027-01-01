@@ -23,7 +23,8 @@ export async function startCamera(people = 1, deviceId, model = new URLSearchPar
     const got = await (deviceId ? ask({ deviceId: { exact: deviceId } }).catch(e => { if (e.name == 'OverconstrainedError' || e.name == 'NotFoundError') return ask(usual); throw e }) : ask(usual));
     // he went home meanwhile, or chose again: this one must not stay on
     if (late()) { got.getTracks().forEach(t => t.stop()); throw over() }
-    stream = got; video.srcObject = stream; await video.play();
+    stream = got; got.getVideoTracks()[0].onended = () => { if (!late()) tracking.fault = 'The camera was unplugged. Plug it in, then try again.' };
+    video.srcObject = stream; await video.play();
   }
   // one more than play, so that a passer-by is seen as somebody else
   if (worker) worker.postMessage({ people: people + 1 });

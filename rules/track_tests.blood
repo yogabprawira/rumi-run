@@ -140,3 +140,21 @@ test "a nudged laptop does not end the jumping" {
     let all = live(mut t, 6.0, 6.0, { s => person(CHILD, up: 0.27 + (if s % 2.0 < 0.4 { 0.33 * (s % 2.0 / 0.4 * std.f32.PI).sin() } else { 0.0 })) })
     assert jumps(all) == 3
 }
+test "ready lasts as long as he stays on his spot" {
+    let t = Tracker.new()
+    for i in 0..91 { let _ = t.check(.Some(person(CHILD)), i.to_f32() / 30.0) }
+    // waiting for the other player he may fidget
+    assert t.check(.Some(person(CHILD, aside: 0.35)), 3.5) == .Ready
+    // but who walks off is measured again where he stands then
+    assert t.check(.Some(person(CHILD, aside: 0.8)), 4.0) == .Hold { done: 0.0 }
+    assert t.check(.Some(person(CHILD, aside: 0.8)), 6.9) != .Ready
+    assert t.check(.Some(person(CHILD, aside: 0.8)), 7.1) == .Ready
+}
+test "who stands so near that his hips are out of the picture is too near" {
+    let near = Body { hip_x: 0.9, hip_y: 1.1, shoulder_y: 0.5, knee_l_y: 1.5, knee_r_y: 1.5, ankle_y: 1.9, seen: 0.1 }
+    assert too_near(0.93, [near], 0.27)
+    assert !too_near(0.40, [near], 0.27)
+    assert !too_near(0.93, [at(0.9)], 0.27)
+    let nobody = Body { hip_x: 0.0, hip_y: 0.0, shoulder_y: 0.0, knee_l_y: 0.0, knee_r_y: 0.0, ankle_y: 0.0, seen: 0.0 }
+    assert !too_near(0.2, [nobody], 0.27)
+}

@@ -40,14 +40,16 @@ pub fn Tracker.new() -> Tracker { Tracker {} }
 priv fn Body.torso(b: Body) -> f32 { (b.hip_y - b.shoulder_y).max(0.02) }
 
 /// He stands on his spot until he is measured: his whole body in view, and still for three seconds.
+/// After that he may fidget while the other one is measured, but not walk off: then it starts again.
 pub fn Tracker.check(mut t: Tracker, b: Option<Body>, now: f32) -> Check {
     let .Some(b) = b else { t.held = .None; return .NotSeen }
     if b.ankle_y > 0.98 { t.held = .None; return .StepBack }
+    let slack: f32 = if t.base is .Some(_) { 2.0 } else { 1.0 }
     let moved = match t.held {
-        .Some(h) => (b.hip_x - h.hip_x).abs() > 0.2 * h.torso() || (b.hip_y - h.hip_y).abs() > 0.15 * h.torso(),
+        .Some(h) => (b.hip_x - h.hip_x).abs() > 0.2 * slack * h.torso() || (b.hip_y - h.hip_y).abs() > 0.15 * slack * h.torso(),
         .None => true,
     }
-    if moved { t.held = .Some(b); t.since = now }
+    if moved { t.held = .Some(b); t.since = now; t.base = .None }
     let done = ((now - t.since) / STILL_SECONDS).min(1.0)
     if done < 1.0 { return .Hold { done } }
     t.base = t.held
@@ -105,6 +107,12 @@ pub fn Tracker.step(mut t: Tracker, b: Option<Body>, now: f32, tune: Tuning) -> 
         })
     }
     Intent { lane: t.lane, jump, effort, here: true }
+}
+
+/// Somebody is at this spot, but so near that the hips are below the picture: too little of him to play with.
+pub fn too_near(spot: f32, found: [Body], reach: f32) -> bool {
+    for b in found { if b.seen <= 0.5 && b.hip_y > 0.9 && (b.hip_x - spot).abs() < reach { return true } }
+    false
 }
 
 /// Which of the bodies in the picture is which player: of those within reach of his spot, the nearest to where he was last.

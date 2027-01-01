@@ -13,8 +13,8 @@ priv layer Fake.Desk(breaks: u64, trouble: Trouble): Singer, Asked {
     fn count() -> u64 { std.sync.Shared.with_mutex(asked, { a => a.len() }) }
 }
 priv const HOME: str = "Origin: http://localhost:8080\r\nContent-Type: application/json\r\n"
-priv fn ask(body: str) -> Clips needs { http.App } fails { std.json.Bad, std.Malformed } {
-    let r = http.call(.Post, "/api/voice", HOME, body)
+priv fn ask(body: str, path: str = "/api/voice/make") -> Clips needs { http.App } fails { std.json.Bad, std.Malformed } {
+    let r = http.call(.Post, path, HOME, body)
     std.json.decode<Clips>(std.text.from_utf8_slice(r.body.as_bytes())?)?
 }
 
@@ -54,9 +54,9 @@ test "clips are made once and kept" {
         assert http.call(.Get, first.clips[0].file).status == 200
     }
 }
-test "asking with make 0 only looks" {
+test "looking makes nothing" {
     provide { std.sys.MemFs, Fake.Desk(0, .Offline), Site, http.Call.Loopback } {
-        assert ask(r#"{"names":["Rumi"],"make":0}"#)?.missing == 16
+        assert ask(r#"{"names":["Rumi"],"make":99}"#, "/api/voice")?.missing == 16
         assert Asked.count() == 0
     }
 }
@@ -73,15 +73,15 @@ test "a failure keeps what is there and says why" {
 test "other websites can't spend the credits" {
     provide { std.sys.MemFs, Fake.Desk(0, .Offline), Site, http.Call.Loopback } {
         let body = r#"{"names":["Rumi"],"make":99}"#
-        assert http.call(.Post, "/api/voice", "Origin: http://evil.example\r\n", body).status == 403
-        assert http.call(.Post, "/api/voice", "", body).status == 403
+        assert http.call(.Post, "/api/voice/make", "Origin: http://evil.example\r\n", body).status == 403
+        assert http.call(.Post, "/api/voice/make", "", body).status == 403
         assert Asked.count() == 0
     }
 }
 test "bad names are refused" {
     provide { std.sys.MemFs, Fake.Desk(0, .Offline), Site, http.Call.Loopback } {
         for body in [r#"{"names":["[shouting]"],"make":1}"#, r#"{"names":[],"make":1}"#, r#"{"names":["A","B","C"],"make":1}"#, "nonsense"] {
-            assert http.call(.Post, "/api/voice", HOME, body).status == 400
+            assert http.call(.Post, "/api/voice/make", HOME, body).status == 400
         }
         assert Asked.count() == 0
     }
@@ -96,4 +96,61 @@ test "ElevenLabs answers are understood" {
 priv fn said(stdout: str, code: u8 = 0) -> std.sys.Output { std.sys.Output { status: .Code { code }, stdout: stdout.clone(), stderr: "" } }
 test "a clip cut off halfway is not a clip" {
     assert trouble(said("200", 18), "") == .Some(.Offline)
+}
+test "when nothing can be saved her words are still there" {
+    provide { std.sys.MemFs, Fake.Desk(0, .Offline), Site, http.Call.Loopback } {
+        // a file where the folder should be
+        std.sys.Fs.make_dir_all("web/assets")?
+        std.sys.Fs.write(KEPT, std.bytes.of_str("x"))?
+        let r = ask(r#"{"names":["Rumi"],"make":99}"#)?
+        assert r.problem == "unsaved" && r.missing == 16
+        assert r.clips.len() == 16 && r.clips[0].words.contains("Rumi")
+    }
+}
+
+/// Sings only when told to, like an ElevenLabs behind a dead line.
+shareable service Gate { fn singing() -> bool; fn open() }
+priv layer Stuck: Singer, Gate {
+    let began: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let free: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    fn sing(_text: str) -> Vec<u8> fails { Trouble } {
+        began.store(true, .Release)
+        for _ in 0..3000 { if free.load(.Acquire) { break }; nap(1) }
+        fail Trouble.Offline
+    }
+    fn singing() -> bool { began.load(.Acquire) }
+    fn open() { free.store(true, .Release) }
+}
+priv fn nap(ms: u64) { let f = std.sync.WaitFlag.new(); let _ = f.wait_timeout(ms * 1_000_000) }
+test "the game is served while a clip is being made" {
+    provide { std.tasks.Tasks = std.tasks.PoolTasks, std.sys.MemFs, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, Stuck, Site } {
+        std.sys.Fs.make_dir_all("web")?
+        std.sys.Fs.write("web/index.html", std.bytes.of_str("the game"))?
+        let (site, handle) = http.BoundServer.bind(http.ServerConfig { drain_ms: 500 })?
+        defer handle.release()
+        let port = site.port()
+        let quick: bool = scope {
+            let visitor = fork {
+                let got = try {
+                    let home = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(http.LOOPBACK), port)
+                    let wish = r#"{"names":["Rumi"],"make":1}"#
+                    let a = std.sys.Net.connect(home, .None)?
+                    defer std.sys.Net.close_quiet(move a)
+                    std.sys.Net.send(a, "POST /api/voice/make HTTP/1.1\r\nHost: localhost\r\n${HOME}Content-Length: ${wish.len()}\r\n\r\n$wish")?
+                    for _ in 0..2000 { if Gate.singing() { break }; nap(1) }
+                    let b = std.sys.Net.connect(home, .None)?
+                    defer std.sys.Net.close_quiet(move b)
+                    std.sys.Net.send(b, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?
+                    for _ in 0..1000 { if std.sys.Net.readable(b)? > 0 { break }; nap(1) }
+                    Gate.singing() && std.sys.Net.readable(b)? > 0
+                } catch { std.sys.IoError { .. } => false }
+                Gate.open()
+                handle.shutdown()
+                got
+            }
+            let served: Option<()> = try host(move site)
+            visitor.join_ok() && served.is_some()
+        }
+        assert quick
+    }
 }

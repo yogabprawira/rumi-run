@@ -141,8 +141,8 @@ fn play() needs { draw.Chip, Page } {
             let run: f32 = if (keys >> (i * 4).to_u32()) & 8 != 0 { 1.0 } else { 0.0 }
             if screen == .Check {
                 let c = trackers[i].check(mine[i], t)
-                shown[i] = match c { .NotSeen => -2.0, .StepBack => -1.0, .Hold { done } => done, .Ready => 1.0 }
-                if c == .Ready { ready[i] = true }
+                shown[i] = match c { .NotSeen => if rules.too_near(spot[i], found.view_of(), if players == 2 { 0.27 } else { 0.6 }) { -1.0 } else { -2.0 }, .StepBack => -1.0, .Hold { done } => done, .Ready => 1.0 }
+                ready[i] = c == .Ready
             } else if by_keys {
                 want[i] = rules.Intent { lane: keyed[i], jump, effort: run }
             } else if screen != .Menu {
@@ -152,9 +152,8 @@ fn play() needs { draw.Chip, Page } {
             }
         }
         if screen == .Check {
-            // both have to be still at the same time
+            // both have to be on their spots at the same time
             if ready[0] && ready[1] { screen = .Count; since = 0.0; spot = place; Page.event(12, 0) }
-            for i in 0..players { if shown[i] < 0.0 { ready[i] = false } }
         }
         if screen == .Count && since > 3.6 { screen = .Run; since = 0.0 }
         if screen == .Run {

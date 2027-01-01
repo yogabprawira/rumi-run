@@ -9,3 +9,4 @@
 /rumi_run
 web/assets/voice/
 .DS_Store
+/dist/

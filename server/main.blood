@@ -43,7 +43,7 @@ pub fn host(move site: http.BoundServer) needs { http.App, Singer, std.sys.Fs, s
 
 pub fn main() fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
     provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
-      let home = std.sys.Env.var("HOME") ?? ""
+      let home = std.sys.Env.var("HOME") ?? std.sys.Env.var("USERPROFILE") ?? "" // the second one is Windows
       provide { Singer.ElevenLabs(home), Site } {
         let (site, handle) = http.BoundServer.bind(http.ServerConfig { port: PORT })?
         defer handle.release()

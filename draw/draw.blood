@@ -118,8 +118,9 @@ pub fn Thing.place(t: Thing) -> math.Mat4 {
 
 /// Draws one picture and waits for the screen. `skins`: BONES matrices for each body that bends.
 pub fn Draw.frame(mut d: Draw, cam: Camera, seconds: f32, things: [Thing], skins: [math.Mat4], blobs: [Blob]) needs { Chip } {
-    let _ = Chip.begin(1)
+    // first: a canvas that changes size throws away the screen that begin hands out
     d.fit()
+    let _ = Chip.begin(1)
     let (w, h) = d.size
     let see = math.Mat4.perspective_rh_zo(cam.fov, w.to_f32() / h.to_f32(), 0.1, 400.0).mul(math.Mat4.look_at_rh(cam.eye, cam.to, math.Vec3.Y))
     let b = std.bytes.Bytes.with_capacity(FRAME_BYTES.to_u64())

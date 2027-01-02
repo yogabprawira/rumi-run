@@ -30,7 +30,7 @@ It starts the game on this computer and opens Chrome at http://localhost:8080. A
 
 Made and tested on a Mac with an M1. **Linux and Windows have not been tried yet**; Blood itself calls its Windows version experimental.
 
-You need a webcam, a current Google Chrome, Git, [Blood](https://github.com/anomalyco/blood) 0.0.26, and this whole folder. Copy the folder with `web/assets/voice` in it and the voice clips already made come along.
+You need a webcam, a current Google Chrome, Git, [Blood](https://github.com/anomalyco/blood) 0.0.30, and this whole folder. Copy the folder with `web/assets/voice` in it and the voice clips already made come along.
 
 ### Mac (macOS 15 or newer, Apple chip)
 
@@ -42,8 +42,8 @@ curl -fsSL https://blood-lang.org/install.sh | sh
 Open a new terminal, then:
 
 ```sh
-blood toolchain install 0.0.26
-blood toolchain default 0.0.26
+blood toolchain install 0.0.30
+blood toolchain default 0.0.30
 ```
 
 ### Linux (64-bit, processor from about 2013 or newer)
@@ -58,8 +58,8 @@ curl -fsSL https://blood-lang.org/install.sh | sh
 Open a new terminal, then:
 
 ```sh
-blood toolchain install 0.0.26
-blood toolchain default 0.0.26
+blood toolchain install 0.0.30
+blood toolchain default 0.0.30
 ```
 
 Chrome draws the game with WebGPU, which is newer on Linux than elsewhere: Intel graphics from about 2020 need Chrome 144, NVIDIA needs Chrome 147 with Wayland and a driver from 2024 or later. If the page says there is no WebGPU, look at `chrome://gpu`.
@@ -71,7 +71,7 @@ Chrome draws the game with WebGPU, which is newer on Linux than elsewhere: Intel
 
 ```powershell
 curl.exe -fsSLo install.ps1 https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.ps1
-powershell -ExecutionPolicy Bypass -File install.ps1 -Version 0.0.26
+powershell -ExecutionPolicy Bypass -File install.ps1 -Version 0.0.30
 ```
 
 Her voice needs curl 8.3 or newer: `curl.exe --version` tells, and Windows Update brings it.
